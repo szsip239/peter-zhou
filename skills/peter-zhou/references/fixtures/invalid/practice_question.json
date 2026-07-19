@@ -1,0 +1,20 @@
+{
+  "practice_question_id": "practice-math-0001",
+  "subject": "math",
+  "linked_wrong_question_ids": [
+    "math-0001",
+    "physics-0001"
+  ],
+  "question": "Calculate 2 + 3.",
+  "expected_answer": "5",
+  "solution_notes": "Single-digit addition.",
+  "difficulty_tier": "basic",
+  "knowledge_tags": [
+    {
+      "tag": "integer addition",
+      "subject": "math",
+      "confidence": 0.8
+    }
+  ],
+  "answer_attempts": []
+}

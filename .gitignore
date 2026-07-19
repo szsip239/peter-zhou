@@ -1,0 +1,15 @@
+# Local external reference projects; keep them out of commits and skill packaging.
+.reference-projects/
+
+# macOS Finder metadata.
+.DS_Store
+
+# Local generated artifacts.
+tmp/
+.tmp/
+.impeccable/
+/data/
+output/
+__pycache__/
+**/__pycache__/
+*.pyc

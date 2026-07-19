@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Peter Zhou 知识世界</title>
+  <style>
+    :root {
+      --bedrock: #152018;
+      --bedrock-soft: #26352a;
+      --sky: #cce8ed;
+      --sky-light: #e8f6f4;
+      --snow: #fbfcf7;
+      --stone: #dce2d8;
+      --grass: #4f913f;
+      --grass-light: #86c65f;
+      --wood: #b47b45;
+      --gold: #f0be3f;
+      --water: #397fb3;
+      --redstone: #bd3f35;
+      --ink: #162019;
+      --muted: #4b5d50;
+      --line: 4px;
+      --hard-shadow: 6px 6px 0 #0a110c;
+      --world-panel-height: 340px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bedrock);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+      font-size: 16px;
+      line-height: 1.5;
+      letter-spacing: 0;
+    }
+    button, a { font: inherit; }
+    button { color: inherit; }
+    a { color: inherit; }
+    :focus-visible { outline: 4px solid var(--gold); outline-offset: 3px; }
+
+    .app-shell {
+      min-height: 100dvh;
+      background: var(--snow);
+      border: var(--line) solid var(--bedrock);
+    }
+
+    .topbar {
+      min-height: 76px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 14px max(22px, calc((100vw - 1480px) / 2));
+      color: #fff;
+      background: var(--bedrock);
+      border-bottom: var(--line) solid #070c08;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      width: 42px;
+      height: 42px;
+      display: grid;
+      place-items: center;
+      flex: 0 0 auto;
+      color: var(--bedrock);
+      background: var(--grass-light);
+      border: 3px solid #fff;
+      box-shadow: 4px 4px 0 #070c08;
+      font-size: 23px;
+    }
+    .brand strong { display: block; font-size: 1.2rem; }
+    .brand span { color: #c7d6ca; font-size: .84rem; }
+    .topnav { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+    .topnav a {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      padding: 7px 11px;
+      color: #e9f2eb;
+      text-decoration: none;
+      border: 2px solid transparent;
+    }
+    .topnav a:hover { color: #fff; border-color: #809487; }
+
+    .world-band {
+      position: relative;
+      overflow: hidden;
+      background: var(--sky);
+      border-bottom: var(--line) solid var(--bedrock);
+    }
+    .world-band::before,
+    .world-band::after {
+      content: "";
+      position: absolute;
+      pointer-events: none;
+    }
+    .world-band::before {
+      width: 74px;
+      height: 74px;
+      right: 7vw;
+      top: 34px;
+      background: var(--gold);
+      border: var(--line) solid var(--bedrock);
+      box-shadow: 10px 10px 0 rgba(21,32,24,.18);
+    }
+    .world-band::after {
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 52px;
+      background: var(--grass);
+      border-top: var(--line) solid var(--bedrock);
+      box-shadow: inset 0 -22px 0 #754e32;
+    }
+
+    .world-layout {
+      position: relative;
+      z-index: 1;
+      width: min(1480px, calc(100% - 40px));
+      min-height: 620px;
+      margin: 0 auto;
+      padding: 34px 0 82px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.7fr) minmax(330px, .7fr);
+      gap: 26px;
+      align-items: stretch;
+    }
+    .world-copy { max-width: 790px; margin-bottom: 24px; }
+    .world-copy h1 {
+      max-width: 760px;
+      margin: 0 0 10px;
+      font-size: 2.65rem;
+      line-height: 1.08;
+      text-wrap: balance;
+    }
+    .world-copy p { max-width: 68ch; margin: 0; color: #31463a; font-size: 1.05rem; }
+    .repair-line {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: 18px;
+      padding: 8px 12px;
+      background: var(--snow);
+      border: 3px solid var(--bedrock);
+      box-shadow: 4px 4px 0 rgba(21,32,24,.3);
+    }
+    .repair-line strong { color: #1f6b35; font-size: 1.25rem; }
+
+    .world-map {
+      height: var(--world-panel-height);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .world-zone {
+      min-height: 0;
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      gap: 7px;
+      padding: 10px;
+      text-align: left;
+      cursor: pointer;
+      background: color-mix(in srgb, var(--zone-light) 26%, #fff);
+      border: var(--line) solid var(--bedrock);
+      box-shadow: 5px 5px 0 rgba(21,32,24,.4);
+      transition: transform 180ms ease-out, box-shadow 180ms ease-out;
+    }
+    .world-zone:hover { transform: translateY(-3px); box-shadow: 5px 8px 0 rgba(21,32,24,.45); }
+    .world-zone.is-selected { outline: 5px solid var(--gold); outline-offset: -9px; }
+    .zone-heading { display: flex; align-items: center; gap: 8px; }
+    .zone-heading strong { font-size: 1rem; line-height: 1.25; }
+    .zone-heading > span { font-size: 1.25rem; }
+    .block-structure {
+      width: min(210px, 100%);
+      display: grid;
+      grid-template-columns: repeat(8, 1fr);
+      gap: 3px;
+      align-self: center;
+      justify-self: center;
+      padding: 5px;
+      background: rgba(255,255,255,.72);
+      border: 3px solid var(--bedrock);
+    }
+    .world-block {
+      aspect-ratio: 1;
+      position: relative;
+      background: #a9b0a6;
+      border: 2px solid var(--bedrock-soft);
+      box-shadow: inset -4px -4px 0 rgba(0,0,0,.18);
+    }
+    .world-block:not(.is-repaired)::after {
+      content: "";
+      position: absolute;
+      width: 52%;
+      height: 2px;
+      left: 24%;
+      top: 48%;
+      background: #565f57;
+      transform: rotate(-34deg);
+    }
+    .world-block.is-repaired {
+      background: var(--zone-deep);
+      border-color: var(--bedrock);
+      box-shadow: inset -4px -4px 0 rgba(0,0,0,.22), inset 3px 3px 0 rgba(255,255,255,.23);
+    }
+    .zone-status { display: flex; justify-content: space-between; gap: 12px; font-weight: 800; }
+    .zone-status span { color: var(--zone-deep); }
+    .empty-world { padding: 28px; border: var(--line) dashed var(--bedrock); background: #fff; }
+    .empty-world strong, .empty-world span { display: block; }
+
+    .mission-console {
+      height: var(--world-panel-height);
+      align-self: end;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      background: #f7f4e8;
+      border: var(--line) solid var(--bedrock);
+      box-shadow: var(--hard-shadow);
+    }
+    .console-head { padding: 18px; background: #27392c; color: #fff; border-bottom: var(--line) solid var(--bedrock); }
+    .console-head small { display: block; color: #c9d8cd; margin-bottom: 4px; }
+    .console-head h2 { margin: 0; font-size: 1.3rem; }
+    .zone-readout { padding: 14px 18px; }
+    .zone-readout h3 { margin: 0 0 6px; font-size: 1.25rem; }
+    .zone-readout p { margin: 0 0 16px; color: var(--muted); }
+    .pixel-meter { height: 20px; padding: 3px; background: #fff; border: 3px solid var(--bedrock); }
+    .pixel-meter span { display: block; height: 100%; width: 0; background: var(--grass); transition: width 220ms ease-out; }
+    .readout-grid { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: 14px; border: 3px solid var(--bedrock); }
+    .readout-grid div { padding: 9px; text-align: center; background: #fff; }
+    .readout-grid div + div { border-left: 2px solid var(--bedrock); }
+    .readout-grid strong, .readout-grid small { display: block; }
+    .readout-grid strong { font-size: 1.2rem; }
+    .readout-grid small { color: var(--muted); }
+    .reward-box { margin: 0 18px 14px; padding: 10px 13px; background: #fff1a8; border: 3px solid var(--bedrock); }
+    .reward-box strong { display: block; margin-top: 3px; }
+
+    .status-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: #fff;
+      border-bottom: var(--line) solid var(--bedrock);
+    }
+    .status-strip div { padding: 16px 22px; display: flex; justify-content: center; gap: 9px; align-items: baseline; }
+    .status-strip div + div { border-left: 2px solid #aeb8ae; }
+    .status-strip strong { font: 800 1.25rem ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .status-strip span { color: var(--muted); }
+
+    .content-band { padding: 42px max(20px, calc((100vw - 1480px) / 2)); border-bottom: var(--line) solid var(--bedrock); }
+    .content-band:nth-of-type(even) { background: #edf2e9; }
+    .section-head { display: flex; justify-content: space-between; gap: 24px; align-items: end; margin-bottom: 18px; }
+    .section-head h2 { margin: 0; font-size: 1.65rem; }
+    .section-head p { max-width: 65ch; margin: 0; color: var(--muted); }
+
+    .quest-list, .notice-list { list-style: none; margin: 0; padding: 0; border: var(--line) solid var(--bedrock); background: #fff; }
+    .quest-list li {
+      min-height: 82px;
+      display: grid;
+      grid-template-columns: 50px 1fr auto;
+      gap: 14px;
+      align-items: center;
+      padding: 12px 16px;
+    }
+    .quest-list li + li, .notice-list li + li { border-top: 2px solid #aeb8ae; }
+    .quest-index { width: 42px; height: 42px; display: grid; place-items: center; color: #fff; background: var(--bedrock); font-weight: 900; }
+    .quest-copy strong, .quest-copy small { display: block; }
+    .quest-copy small { margin-top: 3px; color: var(--muted); }
+    .copy-command {
+      min-height: 42px;
+      padding: 8px 13px;
+      cursor: pointer;
+      color: #fff;
+      background: #276c39;
+      border: 3px solid var(--bedrock);
+      box-shadow: 3px 3px 0 var(--bedrock);
+      font-weight: 800;
+    }
+    .copy-command:hover { background: #1e592e; }
+    .copy-command:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--bedrock); }
+
+    .lower-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 26px; }
+    .notice-board { background: #d9b275; border: var(--line) solid var(--bedrock); box-shadow: var(--hard-shadow); }
+    .notice-board h2, .archive h2 { margin: 0; padding: 16px 18px; border-bottom: var(--line) solid var(--bedrock); font-size: 1.35rem; }
+    .notice-list li { min-height: 70px; display: grid; grid-template-columns: 38px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; }
+    .notice-rank { width: 32px; height: 32px; display: grid; place-items: center; color: #fff; background: var(--redstone); border: 2px solid var(--bedrock); font-weight: 900; }
+    .notice-list strong, .notice-list small { display: block; }
+    .notice-list small { color: var(--muted); margin-top: 2px; }
+    .notice-progress { font-weight: 900; color: #8b2f2a; }
+    .archive { background: #fff; border: var(--line) solid var(--bedrock); box-shadow: var(--hard-shadow); }
+    .archive-links { display: grid; }
+    .archive-link { min-height: 70px; display: grid; grid-template-columns: 34px 1fr; column-gap: 10px; align-items: center; padding: 10px 14px; text-decoration: none; }
+    .archive-link + .archive-link { border-top: 2px solid #aeb8ae; }
+    .archive-link > span { grid-row: span 2; font-size: 1.35rem; }
+    .archive-link strong, .archive-link small { display: block; }
+    .archive-link small { color: var(--muted); }
+    .archive-link:hover { background: #e7f2e2; }
+    .empty-list { padding: 16px; color: var(--muted); }
+
+    .agent-note {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 18px max(20px, calc((100vw - 1480px) / 2));
+      color: #e7f0e9;
+      background: var(--bedrock);
+    }
+    .agent-note span { font-size: 1.6rem; }
+    .agent-note strong, .agent-note small { display: block; }
+    .agent-note small { color: #b9c9bd; }
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 10;
+      max-width: min(420px, calc(100vw - 40px));
+      padding: 12px 16px;
+      color: #fff;
+      background: var(--bedrock);
+      border: 3px solid #fff;
+      box-shadow: 4px 4px 0 #000;
+      opacity: 0;
+      transform: translateY(12px);
+      pointer-events: none;
+      transition: opacity 180ms ease-out, transform 180ms ease-out;
+    }
+    .toast.is-visible { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 960px) {
+      .world-layout { grid-template-columns: 1fr; min-height: auto; }
+      .mission-console { height: auto; min-height: 320px; align-self: auto; }
+      .status-strip { grid-template-columns: repeat(2, 1fr); }
+      .status-strip div:nth-child(3) { border-left: 0; border-top: 2px solid #aeb8ae; }
+      .status-strip div:nth-child(4) { border-top: 2px solid #aeb8ae; }
+      .lower-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .topbar { align-items: flex-start; }
+      .topnav { display: none; }
+      .world-layout { width: min(100% - 24px, 1480px); padding-top: 24px; }
+      .world-copy h1 { font-size: 2rem; }
+      .world-map { height: auto; grid-template-columns: 1fr; grid-template-rows: none; }
+      .world-zone { min-height: 145px; }
+      .quest-list li { grid-template-columns: 42px 1fr; }
+      .copy-command { grid-column: 2; width: 100%; }
+      .section-head { display: block; }
+      .section-head p { margin-top: 6px; }
+      .status-strip div { display: block; text-align: center; }
+      .notice-list li { grid-template-columns: 34px 1fr; }
+      .notice-progress { grid-column: 2; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">⛏</div>
+        <div><strong>Peter Zhou 知识世界</strong><span>Agent 驱动的学习地图</span></div>
+      </div>
+      <nav class="topnav" aria-label="页面导航">
+        <a href="#world">知识地图</a>
+        <a href="#missions">今日冒险</a>
+        <a href="#archive">归档资产</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="world-band" id="world">
+        <div class="world-layout">
+          <div>
+            <div class="world-copy">
+              <h1>每攻克一道错题，知识世界就修复一块。</h1>
+              <p>这张地图不另外计分。它直接读取错题库和答题记录，把真实掌握结果变成可见的修复进度。</p>
+              <div class="repair-line">总体进度 <strong>{{progress_percent}}%</strong><span>已修复 {{mastered_wrong}} 个错题漏洞</span><span>🔁 再次订正 {{repeat_correction}}</span></div>
+            </div>
+            <div class="world-map" aria-label="各学科知识世界">
+              {{subject_worlds}}
+            </div>
+          </div>
+
+          <aside class="mission-console" aria-live="polite">
+            <div class="console-head"><small>当前选中区域</small><h2 id="zone-title">知识世界总览</h2></div>
+            <div class="zone-readout">
+              <h3 id="zone-summary">已修复 {{mastered_wrong}} / {{total_wrong}}</h3>
+              <p id="zone-copy">点击左侧任一学科区域，查看它的修复进度。</p>
+              <div class="pixel-meter" aria-label="当前区域修复进度"><span id="zone-meter" style="width:{{progress_percent}}%"></span></div>
+              <div class="readout-grid">
+                <div><strong id="zone-mastered">{{mastered_wrong}}</strong><small>已修复</small></div>
+                <div><strong id="zone-unmastered">{{unmastered_wrong}}</strong><small>待修复</small></div>
+                <div><strong id="zone-progress">{{progress_percent}}%</strong><small>完成度</small></div>
+              </div>
+            </div>
+            <div class="reward-box">🎁 下一座里程碑<strong>再修复 {{reward_remaining}} 道：{{reward_name}}</strong></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="status-strip" aria-label="运行状态">
+        <div><strong>{{paper_count}}</strong><span>📄 已识别试卷</span></div>
+        <div><strong>{{pending_intake}}</strong><span>📥 待入库</span></div>
+        <div><strong>{{pending_review}}</strong><span>✅ 待审核</span></div>
+        <div><strong>{{course_count}}</strong><span>🧠 已归档课程</span></div>
+      </section>
+
+      <section class="content-band" id="missions">
+        <div class="section-head">
+          <div><h2>今日冒险</h2><p>一次只处理一个明确目标。复制指令后，回到 Agent 对话执行。</p></div>
+        </div>
+        <ol class="quest-list">
+          {{adventure_actions}}
+        </ol>
+      </section>
+
+      <section class="content-band" id="archive">
+        <div class="lower-grid">
+          <section class="notice-board">
+            <h2>📌 修复告示牌</h2>
+            <ol class="notice-list">{{weak_tags}}</ol>
+          </section>
+          <section class="archive">
+            <h2>🏛️ 可进入的建筑</h2>
+            <div class="archive-links">{{archives}}</div>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <footer class="agent-note">
+      <span aria-hidden="true">🤖</span>
+      <div><strong>这是只读的知识世界快照</strong><small>识别、出题、批改和数据写入仍由 Peter Zhou Agent 与脚本完成。</small></div>
+    </footer>
+  </div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      const zones = [...document.querySelectorAll("[data-world-zone]")];
+      const title = document.getElementById("zone-title");
+      const summary = document.getElementById("zone-summary");
+      const copy = document.getElementById("zone-copy");
+      const meter = document.getElementById("zone-meter");
+      const mastered = document.getElementById("zone-mastered");
+      const unmastered = document.getElementById("zone-unmastered");
+      const progress = document.getElementById("zone-progress");
+      const toast = document.getElementById("toast");
+      let toastTimer;
+
+      function selectZone(zone) {
+        zones.forEach(item => item.classList.toggle("is-selected", item === zone));
+        title.textContent = `${zone.dataset.icon} ${zone.dataset.title}`;
+        summary.textContent = `已修复 ${zone.dataset.mastered} / ${zone.dataset.wrong}`;
+        copy.textContent = `还有 ${zone.dataset.unmastered} 个错题漏洞待修复。从低掌握度题目开始，每次只推进一小步。`;
+        meter.style.width = `${zone.dataset.progress}%`;
+        mastered.textContent = zone.dataset.mastered;
+        unmastered.textContent = zone.dataset.unmastered;
+        progress.textContent = `${zone.dataset.progress}%`;
+      }
+
+      function showToast(message) {
+        toast.textContent = message;
+        toast.classList.add("is-visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 2400);
+      }
+
+      function fallbackCopy(value) {
+        const field = document.createElement("textarea");
+        field.value = value;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.appendChild(field);
+        field.select();
+        const copied = document.execCommand("copy");
+        field.remove();
+        return copied;
+      }
+
+      zones.forEach(zone => zone.addEventListener("click", () => selectZone(zone)));
+      if (zones[0]) selectZone(zones[0]);
+
+      document.querySelectorAll("[data-copy-prompt]").forEach(button => {
+        button.addEventListener("click", async () => {
+          const value = button.dataset.copyPrompt;
+          let copied = false;
+          try {
+            await navigator.clipboard.writeText(value);
+            copied = true;
+          } catch (_) {
+            copied = fallbackCopy(value);
+          }
+          showToast(copied ? `已复制：${value}` : `请回到 Agent 输入：${value}`);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

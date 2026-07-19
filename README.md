@@ -1,0 +1,350 @@
+# Peter Zhou
+
+> 周伯通式的通透顽趣，Peter Pan 式的好奇冒险，一个真正陪学生把错题学会的超级老师。
+
+Peter Zhou 是一个面向单个学生的 **Agent 驱动错题学习 Skill**。它把扫描件、照片和 PDF 试卷变成可持续的学习闭环：用模型原生视觉识别手写答案与老师批改，建立分学科错题库，生成讲解、订正练习和系统知识课程，并持续计算真实掌握进度。
+
+它不是 OCR 工具，也不是需要常驻服务的 Web App。Agent 负责看懂题目、判断答案和设计教学；Python 脚本负责 ID、JSON、状态、裁图、PDF、计分与校验。
+
+## 为什么叫 Peter Zhou
+
+**Peter** 代表不丢掉好奇心：难题不是惩罚，而是下一次冒险。
+
+**Zhou** 代表老顽童式的教学智慧：看得透底层规律，也愿意陪学生换一种更好玩的方式再试一次。
+
+Peter Zhou 不替学生刷掉红叉，而是完成三件事：找到为什么错、让原理真正可见、用一次次正确作答把知识世界修好。
+
+## 核心能力
+
+| 能力 | Peter Zhou 做什么 |
+| --- | --- |
+| 试卷识别 | 接收 `.pdf`、`.png`、`.jpg`、`.jpeg`；用 Agent 原生视觉理解手写、批改、跨页题目与乱序页码，不以 OCR 为主路径 |
+| 错题入库 | 按学科维护原题、学生答案、正确答案、错因、解题思路、知识点、公式、上下文、截图和安全配图 |
+| 错题详解 | 生成可归档 HTML，展示学生为什么会错、题目真正考什么、正确思路、第一性原理和举一反三练习 |
+| 订正闭环 | 生成可打印 PDF 或电子 HTML；支持 Agent 对话答题、HTML 提交 JSON、打印后扫描三种回传方式 |
+| 掌握评价 | 原题答对 `+1`，关联举一反三答对 `+1`；最新原题再次答错会重新进入订正队列 |
+| 系统学习 | 从错题证据与审核知识图谱生成动态 HTML 课程，把较大的知识主题拆成连贯机制和分层练习 |
+| 学习总览 | 在 Agent 对话中展示错题、进度、薄弱点、待入库试卷和常用操作；可选 Minecraft 知识世界视图 |
+
+默认学科：数学、物理、化学、英语、语文、历史、道德与法治、生物、地理。
+
+## 一张图看懂闭环
+
+```mermaid
+flowchart LR
+    A[试卷 PDF / 图片] --> B[Agent 原生视觉]
+    B --> C[脚本校验与错题入库]
+    C --> D[错题详解 HTML]
+    C --> E[订正卷 PDF / HTML]
+    C --> F[知识点系统课程]
+    D --> G[学生作答]
+    E --> G
+    F --> G
+    G --> H[统一提交与批改]
+    H --> I[掌握度与再次订正]
+    I --> J[Agent Dashboard]
+    J --> D
+    J --> E
+    J --> F
+```
+
+## 安装
+
+### 环境
+
+- macOS 或 Linux
+- Python 3.9+
+- 能读取图片的 Agent 运行环境
+- PDF 转图建议安装 Poppler：macOS 使用 `brew install poppler`
+- 打印功能使用系统 CUPS，仅在需要直接打印时启用
+
+### 1. 获取代码
+
+```bash
+git clone https://github.com/szsip239/peter-zhou.git
+cd peter-zhou
+```
+
+依赖安装始终是显式行为；只有传入 `--install-dependencies` 时安装脚本才会调用 pip，Skill 和诊断脚本本身不会修改 Python 环境。
+
+### 推荐：一键安装
+
+准备一个本地试卷目录，然后运行：
+
+```bash
+mkdir -p "$HOME/PeterZhouPapers"
+python3 install.py \
+  --source-dir "$HOME/PeterZhouPapers" \
+  --agent codex \
+  --install-dependencies
+```
+
+Claude Code 使用 `--agent claude`；同时安装到两个 Agent 时重复参数：`--agent codex --agent claude`。脚本会幂等创建 Skill 链接、私有运行配置，并执行 Doctor 与 Smoke。它不会保存凭据，也不会覆盖指向其他目录的已有 Skill。
+
+Peter Zhou 没有常驻服务或单独启动器。安装完成后打开对应 Agent，直接说：
+
+```text
+开始使用 Peter Zhou
+```
+
+下面是同一流程的手工安装方式。
+
+### 2. 安装 Skill
+
+先安装 Python 依赖：
+
+```bash
+python3 -m pip install -r requirements.txt
+```
+
+Codex 用户把同一目录链接到 `$CODEX_HOME/skills`（默认 `~/.codex/skills`）：
+
+```bash
+mkdir -p "${CODEX_HOME:-$HOME/.codex}/skills"
+ln -s "$(pwd)/skills/peter-zhou" "${CODEX_HOME:-$HOME/.codex}/skills/peter-zhou"
+```
+
+Claude Code 用户可另外链接：
+
+```bash
+mkdir -p ~/.claude/skills
+ln -s "$(pwd)/skills/peter-zhou" ~/.claude/skills/peter-zhou
+```
+
+使用通用 Agent Skills 目录的客户端可改为链接到 `~/.agents/skills/peter-zhou`。
+
+### 3. 初始化本地目录
+
+首次使用时指定试卷来源目录。该目录只扫描顶层的 `.pdf`、`.png`、`.jpg`、`.jpeg`，不会递归处理子目录。
+
+```bash
+mkdir -p "$HOME/PeterZhouPapers"
+python3 skills/peter-zhou/scripts/runtime_config.py init \
+  --source-dir "$HOME/PeterZhouPapers" \
+  --json
+```
+
+私有配置写入 `~/.peter-zhou/config.json`，学生数据默认写入 `~/.peter-zhou/data`；两者都不进入 Git。已有数据目录可在初始化时通过 `--data-dir <dir>` 指定。更换目录时显式加 `--force`，避免误覆盖配置。
+
+高级场景可将远程 Windows 文件夹作为来源，但仍使用同一套代码和统一刷新入口：
+
+```bash
+python3 skills/peter-zhou/scripts/runtime_config.py init-ssh \
+  --ssh-target <user@host> \
+  --remote-dir '<windows-paper-directory>' \
+  --cache-dir "$HOME/.peter-zhou/source-cache" \
+  --json
+```
+
+该配置只保存连接目标和目录，不保存密码、私钥或 API Key；认证由标准 SSH 配置或运行时环境负责。普通单机用户不需要此模式。
+
+### 4. 验证安装
+
+```bash
+python3 skills/peter-zhou/scripts/doctor.py --json
+python3 skills/peter-zhou/scripts/smoke_test.py --json
+```
+
+`doctor.py` 只检查能力，不做安装；`smoke_test.py` 使用临时数据，不读取真实学生错题。
+
+## Agent 兼容性
+
+| Agent 环境 | 状态 | 说明 |
+| --- | --- | --- |
+| OpenAI Codex | 已验证 | 使用 `agents/openai.yaml` 和标准 `SKILL.md` 路由，可调用本地 Python 与原生视觉 |
+| Claude Code | 已验证 | 将同一 Skill 目录链接到 `~/.claude/skills/peter-zhou` |
+| 其他 Agent Skills 客户端 | 协议兼容 | 需要能读取分层 `SKILL.md`、调用本地命令、查看图片/PDF 渲染结果并返回结构化 JSON；尚未逐一验收 |
+| 纯网页聊天产品 | 不直接支持 | 无本地文件系统和脚本执行能力时，无法完成耐久入库与 PDF/HTML 资产生成 |
+
+当前发布版支持 macOS 和 Linux。Windows 可作为试卷来源，但 Peter Zhou 主运行环境尚未完成原生 Windows 验收。
+
+## 开始使用
+
+在 Agent 对话中直接说：
+
+```text
+开始使用 Peter Zhou
+```
+
+Navigator Skill 会先生成实时学习驾驶舱。也可以直接发出具体请求：
+
+```text
+检查待入库试卷
+讲解一道优先级最高的数学错题
+开始今日 10 分钟对话订正
+生成一份可打印订正卷
+系统学习完全平方公式
+打开 Minecraft 知识世界
+```
+
+命令行查看同一份实时总览：
+
+```bash
+python3 skills/peter-zhou/scripts/chat_dashboard.py \
+  --data-dir "$HOME/.peter-zhou/data" \
+  --top-n 3
+```
+
+生成只读 Minecraft Dashboard：
+
+```bash
+python3 skills/peter-zhou/scripts/chat_dashboard.py \
+  --data-dir "$HOME/.peter-zhou/data" \
+  --top-n 5 \
+  --minecraft-html "$HOME/.peter-zhou/data/dashboard/minecraft/index.html"
+```
+
+浏览器页面不会直接修改数据。页面按钮复制自然语言指令，实际识别、出题、批改和持久化仍回到 Agent 与脚本完成。
+
+## Agent 与脚本如何协作
+
+Peter Zhou 的主入口是 [Navigator Skill](skills/peter-zhou/SKILL.md)，它只负责路由，不把所有规则堆进一个超长文件。
+
+| 子 Skill | 职责 |
+| --- | --- |
+| `recognition/` | 文件发现、PDF 渲染、原生视觉识别、豆包复核或 fallback |
+| `mistake-bank/` | 错题校验、入库、审核、裁图与查询 |
+| `explanation/` | 单题详解、HTML 页面和小黑教学漫画 |
+| `correction-practice/` | 对话订正、电子卷、打印 PDF、扫描卷批改与计分 |
+| `knowledge-learning/` | 图谱约束的系统知识课程与动态教学卡片 |
+| `overview/` | 掌握进度、薄弱知识点、资产入口和 Dashboard |
+
+正常工作流统一使用：
+
+```bash
+python3 skills/peter-zhou/scripts/workflow.py start \
+  --data-dir data \
+  --kind <workflow-kind> \
+  --json
+
+python3 skills/peter-zhou/scripts/workflow.py resume \
+  --data-dir data \
+  --workflow-id <workflow-id> \
+  --agent-output <structured-output.json> \
+  --json
+```
+
+支持的 `workflow-kind`：
+
+- `paper_recognition`
+- `answer_grading`
+- `mistake_explanation`
+- `knowledge_courseware`
+- `correction_paper`
+- `agent_chat_review`
+
+每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。
+
+## 数据与安全边界
+
+所有学生数据默认保存在运行主机的 `~/.peter-zhou/data/`。仓库内 `data/` 同样被 Git 忽略，适合显式选择为已有数据目录。
+
+```text
+data/
+├── source-documents.json       # 原始文件处理状态
+├── mistake-bank/               # 分学科错题库
+├── mistake-crops/              # 审核用错题截图
+├── student-assets/             # 可安全用于试卷的题目配图
+├── explanations/               # 结构化错题解析
+├── explanation-pages/          # 错题详解 HTML
+├── practice-questions/         # 可持久化举一反三题
+├── correction-papers/          # PDF / HTML 订正卷
+├── answer-submissions/         # 提交、处理与失败记录
+├── knowledge-modules/          # 系统知识课程
+└── workflows/                  # 可恢复工作流状态
+```
+
+关键约束：
+
+- 模型不直接编辑耐久 JSON；所有写入经过 Python 校验器。
+- 原始错题截图可包含学生答案和红笔批改，但绝不直接打印到订正卷。
+- 可打印图表必须使用审核通过的安全真图裁剪或受控 SVG 重绘。
+- API Key、SSH 密码、学生试卷和运行数据不得提交到 Git。
+- 同一套生产数据只由一台运行主机负责写入；开发调试只使用一次性快照。
+
+豆包仅作为原生视觉结果的复核或 fallback。需要时在运行机私有的 `~/.peter-zhou.env` 中配置：
+
+```bash
+ARK_API_KEY=<your-key>
+ARK_BASE_URL=https://ark.cn-beijing.volces.com/api/plan/v3
+ARK_MODEL=doubao-seed-2.0-pro
+```
+
+## 掌握度规则
+
+```text
+mastery_score = 原题答对次数 × 1.0 + 关联举一反三答对次数 × 1.0
+```
+
+- `mastery_score >= 1.0` 且最新一次原题订正不是错误，当前视为已掌握。
+- 最新原题再次答错时，历史分保留，但派生 `needs_repeat_correction=true`。
+- 下一次订正会优先包含该原题，并强制至少增加一道关联举一反三题。
+- Agent 必须使用脚本返回的 `grading_summary` 报告分数，不能自行计算或口述另一套规则。
+
+## 开发与验证
+
+安装开发依赖并运行完整测试：
+
+```bash
+python3 -m pip install -r requirements-dev.txt
+python3 -m unittest discover -s tests
+```
+
+其他诊断命令：
+
+```bash
+python3 skills/peter-zhou/scripts/data_doctor.py audit --data-dir data --json
+python3 skills/peter-zhou/scripts/data_doctor.py storage --data-dir data --json
+python3 skills/peter-zhou/scripts/data_doctor.py prune-cache --data-dir data --dry-run --json
+```
+
+只有 `rendered-pages/` 与 `recognition-runs/` 被视为可重建缓存。错题库、截图、安全配图、课程、讲解、订正卷和答题提交不会被缓存清理命令删除。
+
+## 更新与发布维护
+
+Peter Zhou 只维护一套公开代码，不维护“公开版”和“自用版”两个长期分支。机器差异全部放在 Git 之外的 `~/.peter-zhou/config.json`、环境变量和学生数据中。
+
+普通安装更新：
+
+```bash
+git pull --ff-only origin main
+python3 -m pip install -r requirements.txt
+python3 skills/peter-zhou/scripts/doctor.py --json
+python3 skills/peter-zhou/scripts/smoke_test.py --json
+```
+
+软链接继续指向同一仓库，无需重新安装 Skill；更新不会覆盖私有配置和学生数据。
+
+本地开发遵循同一主线：从 `main` 拉取，建立功能分支，运行相关测试与完整测试，提交并推送到 GitHub，再由运行主机 `git pull --ff-only` 更新代码。不要把运行机配置、学生 `data/`、试卷、日志或环境文件复制进提交；确需真实数据调试时只拉取一次性快照，不反向写回。
+
+## 参考与设计边界
+
+Peter Zhou 借鉴了 K12 Smart Teacher、TeachAny、Marble、K12-KGraph、JSXGraph 和 Physics Notebook 的部分方法，但所有外部参考项目都隔离在本地 `.reference-projects/`，不作为运行依赖。
+
+详细取舍见 [REFERENCE_PROJECTS.md](REFERENCE_PROJECTS.md) 和 [Reference Adaptation](docs/agents/REFERENCE_ADAPTATION.md)。产品原则见 [PRODUCT.md](PRODUCT.md)。
+
+Peter Zhou 自有代码采用 [MIT License](LICENSE)。打包的 TeachAny、Marble 和 K12-KGraph 来源资产及其规范化数据保留上游许可证，详见 [Third-Party Notices](THIRD_PARTY_NOTICES.md)；其中 K12-KGraph 数据仍受 CC BY-NC-SA 4.0 的非商业与相同方式共享约束。
+
+## 发布
+
+版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+发布前必须通过：
+
+```bash
+python3 skills/peter-zhou/scripts/doctor.py --json
+python3 skills/peter-zhou/scripts/smoke_test.py --json
+python3 -m unittest discover -s tests
+git diff --check
+```
+
+只打包 Skill 本体：
+
+```bash
+git archive --format=zip \
+  --prefix=peter-zhou/ \
+  --output=peter-zhou-skill.zip \
+  HEAD:skills/peter-zhou
+```
+
+遇到可复现产品问题，可让已安装端 Agent 按 [Issue Reporting](skills/peter-zhou/references/issue-reporting.md) 提交脱敏 Issue；学生答案、试卷、密钥、绝对路径和未脱敏日志不得上传。

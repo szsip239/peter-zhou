@@ -1,0 +1,24 @@
+# Local-only reference projects
+.reference-projects/
+
+# Runtime student data and generated artifacts
+/data/
+tmp/
+recognition-runs/
+rendered-pages/
+mistake-crops/
+correction-paper-runs/
+correction-papers/files/
+knowledge-pages/
+explanations/
+practice-questions/
+
+# Development and cache output
+.tmp/
+.impeccable/
+__pycache__/
+*.pyc
+.DS_Store
+*.log
+.env
+*.env

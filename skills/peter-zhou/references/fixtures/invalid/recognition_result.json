@@ -1,0 +1,12 @@
+{
+  "source_file_name": "IMG_2026620_152551.pdf",
+  "paper_name": "June math practice",
+  "paper_date": "2026-06-20",
+  "subject": "math",
+  "model": {
+    "provider": "native-agent",
+    "model": "agent-vision",
+    "fallback_used": false
+  },
+  "wrong_questions": []
+}

@@ -1,0 +1,865 @@
+from pathlib import Path
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SUBMISSION_INTAKE = ROOT / "skills" / "peter-zhou" / "scripts" / "submission_intake.py"
+RAW_FIXTURE = (
+    ROOT
+    / "skills"
+    / "peter-zhou"
+    / "references"
+    / "fixtures"
+    / "valid"
+    / "raw_mistake.json"
+)
+
+
+class AnswerSubmissionIntakeTests(unittest.TestCase):
+    def valid_bundle(self) -> dict:
+        return {
+            "schema_version": "answer_submission_bundle.v1",
+            "submission_id": "submission-20260630131038",
+            "submission_source": "explanation_practice_html",
+            "client_status": "submitted",
+            "created_at": "2026-06-30T21:10:38+08:00",
+            "submitted_at": "2026-06-30T21:12:00+08:00",
+            "source_artifact": {
+                "artifact_kind": "explanation_page",
+                "explanation_id": "explanation-math-0001",
+                "wrong_question_id": "math-0001",
+                "html_ref": "explanation-pages/math/explanation-math-0001/index.html",
+            },
+            "items": [
+                {
+                    "submission_item_id": "item-0001",
+                    "target_kind": "inline_explanation_practice",
+                    "subject": "math",
+                    "linked_wrong_question_ids": ["math-0001"],
+                    "question_snapshot": "已知 (2x - 3)^(x+3) - 1 = 0，求 x 的所有可能值。",
+                    "grading_ref": {
+                        "artifact_kind": "explanation_artifact",
+                        "explanation_id": "explanation-math-0001",
+                        "inline_practice_key": "inline-0001",
+                    },
+                    "answer_format": "text",
+                    "student_answer": "x = -3, 1, 2",
+                    "answered_at": "2026-06-30T21:11:00+08:00",
+                },
+                {
+                    "submission_item_id": "item-0002",
+                    "target_kind": "original_wrong_question",
+                    "subject": "math",
+                    "wrong_question_id": "math-0001",
+                    "answer_format": "text",
+                    "student_answer": "分类讨论底数为 1、-1、指数为 0",
+                    "answered_at": "2026-06-30T21:11:20+08:00",
+                },
+            ],
+        }
+
+    def run_import(self, data_dir: Path, bundle_path: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SUBMISSION_INTAKE),
+                "import",
+                "--data-dir",
+                str(data_dir),
+                "--file",
+                str(bundle_path),
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def run_build_grading_prompt(
+        self,
+        data_dir: Path,
+        submission_id: str,
+        output_path: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SUBMISSION_INTAKE),
+                "build-grading-prompt",
+                "--data-dir",
+                str(data_dir),
+                "--submission-id",
+                submission_id,
+                "--output",
+                str(output_path),
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def run_apply_grading(
+        self,
+        data_dir: Path,
+        submission_id: str,
+        grading_path: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SUBMISSION_INTAKE),
+                "apply-grading",
+                "--data-dir",
+                str(data_dir),
+                "--submission-id",
+                submission_id,
+                "--grading-result",
+                str(grading_path),
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def prepare_mistake_bank(self, data_dir: Path) -> None:
+        raw = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+        bank = data_dir / "mistake-bank"
+        bank.mkdir(parents=True)
+        (bank / "math.json").write_text(json.dumps([raw]), encoding="utf-8")
+
+    def prepare_practice_bank(self, data_dir: Path) -> None:
+        practice_dir = data_dir / "practice-questions"
+        practice_dir.mkdir(parents=True)
+        practice = {
+            "practice_question_id": "practice-math-0001",
+            "subject": "math",
+            "linked_wrong_question_ids": ["math-0001"],
+            "question": "Calculate 3 + 4.",
+            "expected_answer": "7",
+            "solution_notes": "Add the two one-digit numbers.",
+            "difficulty_tier": "basic",
+            "knowledge_tags": [
+                {"tag": "integer addition", "subject": "math", "confidence": 0.8}
+            ],
+            "answer_attempts": [],
+        }
+        (practice_dir / "math.json").write_text(json.dumps([practice]), encoding="utf-8")
+
+    def correction_paper_bundle(self) -> dict:
+        return {
+            "schema_version": "answer_submission_bundle.v1",
+            "submission_id": "submission-correction-20260630143000",
+            "submission_source": "correction_paper_html",
+            "client_status": "submitted",
+            "created_at": "2026-06-30T22:30:00+08:00",
+            "submitted_at": "2026-06-30T22:32:00+08:00",
+            "source_artifact": {
+                "artifact_kind": "correction_paper",
+                "correction_paper_id": "correction-paper-0001",
+                "html_ref": "correction-papers/html/correction-paper-0001/index.html",
+            },
+            "items": [
+                {
+                    "submission_item_id": "item-0001",
+                    "target_kind": "original_wrong_question",
+                    "subject": "math",
+                    "wrong_question_id": "math-0001",
+                    "answer_format": "text",
+                    "student_answer": "分类讨论底数为 1、-1、指数为 0",
+                    "answered_at": "2026-06-30T22:31:00+08:00",
+                },
+                {
+                    "submission_item_id": "item-0002",
+                    "target_kind": "stored_practice_question",
+                    "subject": "math",
+                    "practice_question_id": "practice-math-0001",
+                    "answer_format": "text",
+                    "student_answer": "7",
+                    "answered_at": "2026-06-30T22:31:30+08:00",
+                },
+            ],
+        }
+
+    def test_import_downloaded_submission_bundle_writes_inbox(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+
+            result = self.run_import(data_dir, bundle_path)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["submission_id"], "submission-20260630131038")
+            self.assertEqual(summary["status"], "inbox")
+            inbox_path = data_dir / "answer-submissions" / "inbox" / "submission-20260630131038.json"
+            self.assertEqual(summary["submission_ref"], "answer-submissions/inbox/submission-20260630131038.json")
+            self.assertTrue(inbox_path.exists())
+            stored = json.loads(inbox_path.read_text(encoding="utf-8"))
+            self.assertEqual(stored, bundle)
+            self.assertTrue((data_dir / "answer-submissions" / "processed").is_dir())
+            self.assertTrue((data_dir / "answer-submissions" / "failed").is_dir())
+
+    def test_import_rejects_inline_practice_answer_leakage(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            bundle = self.valid_bundle()
+            bundle["items"][0]["expected_answer"] = "x=-3, x=1, x=2"
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+
+            result = self.run_import(data_dir, bundle_path)
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("expected_answer", result.stderr)
+            inbox_path = data_dir / "answer-submissions" / "inbox" / "submission-20260630131038.json"
+            self.assertFalse(inbox_path.exists())
+
+    def test_build_grading_prompt_loads_submission_and_wrong_question_context(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            output_path = root / "grading-prompt.md"
+
+            result = self.run_build_grading_prompt(data_dir, bundle["submission_id"], output_path)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["submission_id"], bundle["submission_id"])
+            self.assertEqual(summary["prompt_path"], str(output_path))
+            prompt = output_path.read_text(encoding="utf-8")
+            self.assertIn("Peter Zhou Answer Submission Grading Prompt", prompt)
+            self.assertIn("answer_grading_result.v1", prompt)
+            self.assertIn("submission-20260630131038", prompt)
+            self.assertIn("inline_explanation_practice", prompt)
+            self.assertIn("original_wrong_question", prompt)
+            self.assertIn("math-0001", prompt)
+            self.assertIn("1 + 1 = ?", prompt)
+            self.assertIn("x = -3, 1, 2", prompt)
+            self.assertIn("Do not update durable JSON directly", prompt)
+
+    def test_apply_grading_updates_original_and_inline_practice_counters(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T21:20:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "is_correct": True,
+                        "grading_notes": "分类讨论完整。",
+                        "confidence": 0.94,
+                        "needs_review": False,
+                    },
+                    {
+                        "submission_item_id": "item-0002",
+                        "is_correct": True,
+                        "grading_notes": "原题重做正确。",
+                        "confidence": 0.91,
+                        "needs_review": False,
+                    },
+                ],
+            }
+            grading_path = root / "grading-result.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+
+            result = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["submission_id"], bundle["submission_id"])
+            self.assertEqual(summary["status"], "processed")
+            mistake_bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
+            record = mistake_bank[0]
+            self.assertEqual(record["correction"]["original_attempt_count"], 1)
+            self.assertEqual(record["correction"]["original_correct_count"], 1)
+            self.assertEqual(record["correction"]["similar_practice_count"], 1)
+            self.assertEqual(record["correction"]["similar_correct_count"], 1)
+            self.assertEqual(len(record["original_attempts"]), 1)
+            self.assertEqual(record["original_attempts"][0]["student_answer"], "分类讨论底数为 1、-1、指数为 0")
+            inbox_path = data_dir / "answer-submissions" / "inbox" / f"{bundle['submission_id']}.json"
+            processed_path = data_dir / "answer-submissions" / "processed" / f"{bundle['submission_id']}.json"
+            self.assertFalse(inbox_path.exists())
+            self.assertTrue(processed_path.exists())
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(processed["schema_version"], "answer_submission_processed.v1")
+            self.assertEqual(processed["submission"], bundle)
+
+    def test_wrong_original_redo_returns_script_owned_repeat_correction_summary(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bank_path = data_dir / "mistake-bank" / "math.json"
+            records = json.loads(bank_path.read_text(encoding="utf-8"))
+            records[0]["correction"]["original_attempt_count"] = 1
+            records[0]["correction"]["original_correct_count"] = 1
+            records[0]["correction"]["last_attempt_at"] = "2026-06-29T20:00:00+08:00"
+            records[0]["original_attempts"] = [
+                {
+                    "attempt_id": "attempt-0001",
+                    "subject": "math",
+                    "parent_kind": "wrong-question",
+                    "parent_id": "math-0001",
+                    "answered_at": "2026-06-29T20:00:00+08:00",
+                    "student_answer": "2",
+                    "is_correct": True,
+                    "evidence_ref": "answer-submission:prior#item-0001",
+                }
+            ]
+            bank_path.write_text(json.dumps(records), encoding="utf-8")
+
+            bundle = self.valid_bundle()
+            bundle["items"] = [bundle["items"][1]]
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T21:20:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": "item-0002",
+                        "is_correct": False,
+                        "grading_notes": "分类遗漏，答案不完整。",
+                        "confidence": 0.98,
+                        "needs_review": False,
+                    }
+                ],
+            }
+            grading_path = root / "grading-result.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+
+            result = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["grading_summary"]["correct_count"], 0)
+            self.assertEqual(summary["grading_summary"]["incorrect_count"], 1)
+            change = summary["grading_summary"]["items"][0]["mastery_changes"][0]
+            self.assertEqual(change["before"], 1.0)
+            self.assertEqual(change["after"], 1.0)
+            self.assertEqual(change["points_awarded"], 0.0)
+            self.assertFalse(change["currently_mastered"])
+            self.assertTrue(change["needs_repeat_correction"])
+
+            updated = json.loads(bank_path.read_text(encoding="utf-8"))[0]
+            self.assertEqual(updated["correction"]["original_attempt_count"], 2)
+            self.assertEqual(updated["correction"]["original_correct_count"], 1)
+            self.assertEqual(updated["original_attempts"][-1]["is_correct"], False)
+
+    def test_grades_inline_knowledge_practice_and_updates_linked_mistake_mastery(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            module_dir = data_dir / "knowledge-modules" / "math" / "topic-cca14c282801"
+            module_dir.mkdir(parents=True)
+            context_path = module_dir / "context.json"
+            context_path.write_text(
+                json.dumps(
+                    {
+                        "module_id": "knowledge-module-math-topic-cca14c282801",
+                        "knowledge_practice_selection": {
+                            "grading_key": [
+                                {
+                                    "task_id": "inline-002",
+                                    "expected_answer": "x^2+12x+36",
+                                    "solution_notes": "使用完全平方公式并保留交叉项。",
+                                    "source_exercise_ref": "k12.math_8a_rjb_ch14_s2_t125",
+                                }
+                            ]
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            bundle = {
+                "schema_version": "answer_submission_bundle.v1",
+                "submission_id": "submission-20260711153000",
+                "submission_source": "knowledge_module_html",
+                "client_status": "submitted",
+                "created_at": "2026-07-11T15:30:00+08:00",
+                "submitted_at": "2026-07-11T15:31:00+08:00",
+                "source_artifact": {
+                    "artifact_kind": "knowledge_module",
+                    "module_id": "knowledge-module-math-topic-cca14c282801",
+                    "context_ref": "knowledge-modules/math/topic-cca14c282801/context.json",
+                    "html_ref": "knowledge-modules/math/topic-cca14c282801/courseware.html",
+                },
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "target_kind": "inline_knowledge_practice",
+                        "subject": "math",
+                        "linked_wrong_question_ids": ["math-0001"],
+                        "question_snapshot": "计算 (x+6)^2。",
+                        "grading_ref": {
+                            "artifact_kind": "knowledge_module",
+                            "module_id": "knowledge-module-math-topic-cca14c282801",
+                            "context_ref": "knowledge-modules/math/topic-cca14c282801/context.json",
+                            "inline_practice_key": "inline-002",
+                            "source_exercise_ref": "k12.math_8a_rjb_ch14_s2_t125",
+                        },
+                        "answer_format": "text",
+                        "student_answer": "x^2+12x+36",
+                        "answered_at": "2026-07-11T15:31:00+08:00",
+                    }
+                ],
+            }
+            bundle_path = root / "knowledge-submission.json"
+            bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading-prompt.md"
+            prompt_result = self.run_build_grading_prompt(
+                data_dir, bundle["submission_id"], prompt_path
+            )
+            self.assertEqual(prompt_result.returncode, 0, prompt_result.stderr)
+            prompt = prompt_path.read_text(encoding="utf-8")
+            self.assertIn("inline_knowledge_practice", prompt)
+            self.assertIn("x^2+12x+36", prompt)
+            self.assertIn("k12.math_8a_rjb_ch14_s2_t125", prompt)
+
+            grading_path = root / "grading-result.json"
+            grading_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "answer_grading_result.v1",
+                        "submission_id": bundle["submission_id"],
+                        "graded_at": "2026-07-11T15:32:00+08:00",
+                        "items": [
+                            {
+                                "submission_item_id": "item-0001",
+                                "is_correct": True,
+                                "grading_notes": "展开正确。",
+                                "confidence": 0.98,
+                                "needs_review": False,
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            applied = self.run_apply_grading(
+                data_dir, bundle["submission_id"], grading_path
+            )
+
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            bank = json.loads(
+                (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(bank[0]["correction"]["similar_practice_count"], 1)
+            self.assertEqual(bank[0]["correction"]["similar_correct_count"], 1)
+
+    def test_apply_grading_updates_electronic_correction_paper_original_and_stored_practice(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            self.prepare_practice_bank(data_dir)
+            bundle = self.correction_paper_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T22:40:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "is_correct": True,
+                        "grading_notes": "原题重做正确。",
+                        "confidence": 0.95,
+                        "needs_review": False,
+                    },
+                    {
+                        "submission_item_id": "item-0002",
+                        "is_correct": True,
+                        "grading_notes": "举一反三正确。",
+                        "confidence": 0.96,
+                        "needs_review": False,
+                    },
+                ],
+            }
+            grading_path = root / "grading-result.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+
+            result = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            mistake_bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
+            record = mistake_bank[0]
+            self.assertEqual(record["correction"]["original_attempt_count"], 1)
+            self.assertEqual(record["correction"]["original_correct_count"], 1)
+            self.assertEqual(record["correction"]["similar_practice_count"], 1)
+            self.assertEqual(record["correction"]["similar_correct_count"], 1)
+            practice_bank = json.loads((data_dir / "practice-questions" / "math.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(practice_bank[0]["answer_attempts"]), 1)
+            self.assertEqual(practice_bank[0]["answer_attempts"][0]["student_answer"], "7")
+            processed_path = data_dir / "answer-submissions" / "processed" / f"{bundle['submission_id']}.json"
+            self.assertTrue(processed_path.exists())
+            processed = json.loads(processed_path.read_text(encoding="utf-8"))
+            self.assertEqual(processed["grading_result"], grading)
+
+    def test_apply_grading_is_idempotent_when_processed_submission_is_replayed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T21:20:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": item["submission_item_id"],
+                        "is_correct": True,
+                        "grading_notes": "正确。",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                    for item in bundle["items"]
+                ],
+            }
+            grading_path = root / "grading.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+
+            first = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+            second = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+
+            self.assertEqual(first.returncode, 0, first.stderr)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            self.assertTrue(json.loads(second.stdout)["reused"])
+            bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
+            self.assertEqual(bank[0]["correction"]["original_attempt_count"], 1)
+            self.assertEqual(bank[0]["correction"]["similar_practice_count"], 1)
+
+    def test_agent_chat_inline_practice_uses_hidden_workflow_grading_context(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            workflow_id = "workflow-agent-chat-review-abcdef123456"
+            context_ref = f"workflows/{workflow_id}/agent-chat-grading.json"
+            context_path = data_dir / context_ref
+            context_path.parent.mkdir(parents=True)
+            context_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "agent_chat_grading_context.v1",
+                        "workflow_id": workflow_id,
+                        "tasks": [
+                            {
+                                "task_id": "task-0002",
+                                "expected_answer": "7",
+                                "solution_notes": "3+4=7",
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bundle = {
+                "schema_version": "answer_submission_bundle.v1",
+                "submission_id": "submission-agent-chat-20260716093000",
+                "submission_source": "agent_chat_review",
+                "client_status": "submitted",
+                "created_at": "2026-07-16T09:30:00+08:00",
+                "submitted_at": "2026-07-16T09:30:10+08:00",
+                "source_artifact": {
+                    "artifact_kind": "agent_chat_review",
+                    "workflow_id": workflow_id,
+                },
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "target_kind": "inline_agent_chat_practice",
+                        "subject": "math",
+                        "linked_wrong_question_ids": ["math-0001"],
+                        "question_snapshot": "计算 3+4。",
+                        "grading_ref": {
+                            "artifact_kind": "agent_chat_review",
+                            "workflow_id": workflow_id,
+                            "task_id": "task-0002",
+                            "context_ref": context_ref,
+                        },
+                        "answer_format": "text",
+                        "student_answer": "7",
+                        "answered_at": "2026-07-16T09:30:10+08:00",
+                    }
+                ],
+            }
+            bundle_path = root / "agent-chat.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading.md"
+            prompt_result = self.run_build_grading_prompt(
+                data_dir, bundle["submission_id"], prompt_path
+            )
+
+            self.assertEqual(prompt_result.returncode, 0, prompt_result.stderr)
+            prompt = prompt_path.read_text(encoding="utf-8")
+            self.assertIn("inline_agent_chat_practice", prompt)
+            self.assertIn('"expected_answer": "7"', prompt)
+            self.assertIn("agent_chat_review", prompt)
+
+    def test_normalizes_returned_scan_candidate_into_submission_bundle(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            returned = root / "returned.pdf"
+            returned.write_bytes(b"%PDF-1.4\n")
+            candidate = {
+                "schema_version": "returned_scan_answers.v1",
+                "correction_paper_id": "correction-paper-0001",
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "target_kind": "original_wrong_question",
+                        "subject": "math",
+                        "wrong_question_id": "math-0001",
+                        "student_answer": "2",
+                        "answered_at": "2026-07-16T10:00:00+08:00",
+                        "extraction_confidence": 0.96,
+                        "needs_review": False,
+                    }
+                ],
+                "unanswered_item_reviews": [
+                    {
+                        "question_number": "2",
+                        "subject": "math",
+                        "wrong_question_id": "math-0002",
+                        "question_status": "defective",
+                        "issue_types": ["diagram_label_mismatch"],
+                        "review_notes": "题干中的线段标记与配图位置不一致。",
+                        "confidence": 0.98,
+                    }
+                ],
+            }
+            candidate_path = root / "scan-candidate.json"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            output = root / "normalized.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "normalize-scan",
+                    "--data-dir",
+                    str(data_dir),
+                    "--candidate",
+                    str(candidate_path),
+                    "--returned-file",
+                    str(returned),
+                    "--output",
+                    str(output),
+                    "--now",
+                    "2026-07-16T10:01:00+08:00",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bundle = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual(bundle["submission_source"], "correction_paper_scan")
+            self.assertEqual(bundle["source_artifact"]["correction_paper_id"], "correction-paper-0001")
+            self.assertEqual(bundle["items"][0]["extraction_confidence"], 0.96)
+            summary = json.loads(result.stdout)
+            self.assertEqual(
+                summary["unanswered_item_reviews"][0]["question_status"],
+                "defective",
+            )
+
+    def test_returned_scan_rejects_blank_answers_instead_of_counting_them_as_attempts(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            returned = root / "returned.pdf"
+            returned.write_bytes(b"%PDF-1.4\n")
+            candidate = {
+                "schema_version": "returned_scan_answers.v1",
+                "correction_paper_id": "correction-paper-0001",
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "target_kind": "original_wrong_question",
+                        "subject": "math",
+                        "wrong_question_id": "math-0001",
+                        "student_answer": "",
+                        "answered_at": "2026-07-16T10:00:00+08:00",
+                        "extraction_confidence": 0.99,
+                        "needs_review": False,
+                    }
+                ],
+            }
+            candidate_path = root / "scan-candidate.json"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            output = root / "normalized.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "normalize-scan",
+                    "--data-dir",
+                    str(data_dir),
+                    "--candidate",
+                    str(candidate_path),
+                    "--returned-file",
+                    str(returned),
+                    "--output",
+                    str(output),
+                    "--now",
+                    "2026-07-16T10:01:00+08:00",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("blank answers must be omitted", result.stderr)
+            self.assertFalse(output.exists())
+
+    def test_routes_agent_classified_returned_correction_paper_away_from_recognition(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            classification = root / "classification.json"
+            classification.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "source_route_result.v1",
+                        "document_kind": "peter_zhou_correction_paper",
+                        "correction_paper_id": "correction-paper-0001",
+                        "confidence": 0.97,
+                        "needs_review": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "route-source",
+                    "--classification",
+                    str(classification),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            route = json.loads(result.stdout)
+            self.assertEqual(route["route"], "answer_grading")
+            self.assertEqual(route["submission_source"], "correction_paper_scan")
+
+    def test_mark_failed_preserves_original_submission_and_retry_metadata(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.correction_paper_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "mark-failed",
+                    "--data-dir",
+                    str(data_dir),
+                    "--submission-id",
+                    bundle["submission_id"],
+                    "--error-code",
+                    "grading_context_missing",
+                    "--message",
+                    "缺少批改上下文",
+                    "--retryable",
+                    "true",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            failed = json.loads(
+                (
+                    data_dir
+                    / "answer-submissions"
+                    / "failed"
+                    / f"{bundle['submission_id']}.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(failed["submission"], bundle)
+            self.assertTrue(failed["error"]["retryable"])
+            self.assertFalse(
+                (
+                    data_dir
+                    / "answer-submissions"
+                    / "inbox"
+                    / f"{bundle['submission_id']}.json"
+                ).exists()
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,116 @@
+{
+  "schema_version": "knowledge_graph_source_manifest.v1",
+  "vendored_at": "2026-07-11",
+  "sources": [
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "upstream_root": "https://github.com/withmarbleapp/os-taxonomy",
+      "revision": "96a7933",
+      "licenses": ["ODbL-1.0", "CC-BY-SA-4.0"]
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "upstream_root": "https://github.com/haolpku/K12-Dataset",
+      "revision": "6c629a5",
+      "licenses": ["CC-BY-NC-SA-4.0", "MIT"]
+    }
+  ],
+  "assets": [
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/LICENSE",
+      "upstream_path": "LICENSE",
+      "role": "database_license",
+      "copy_mode": "verbatim",
+      "sha256": "77d2692c3d64efdd4db18dce2407699baf62930e2b50d6e5ed90b48acf16b7c1"
+    },
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/LICENSE-CONTENT",
+      "upstream_path": "LICENSE-CONTENT",
+      "role": "content_license",
+      "copy_mode": "verbatim",
+      "sha256": "cde7883b9050a1104f4ac19a1572aafd6e5d7323b68351aaf51fbf4beba54966"
+    },
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/PROVENANCE.md",
+      "upstream_path": "PROVENANCE.md",
+      "role": "provenance_reference",
+      "copy_mode": "verbatim",
+      "sha256": "65f30de79018dabec422208cc26aee51758c4984517d2bb4d5a1698793280ab9"
+    },
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/schema/topics.schema.json",
+      "upstream_path": "schema/topics.schema.json",
+      "role": "micro_topic_schema",
+      "copy_mode": "verbatim",
+      "sha256": "2c6ea7f7b0f598fafa0950d40006617ae777216466b09a3300a58e38d0f21887"
+    },
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/schema/dependencies.schema.json",
+      "upstream_path": "schema/dependencies.schema.json",
+      "role": "prerequisite_schema",
+      "copy_mode": "verbatim",
+      "sha256": "81a75a386599f31a32ed27e7b204b57992a344e2dc5a99169349deba7d60a54e"
+    },
+    {
+      "source": "withmarbleapp/os-taxonomy",
+      "path": "os-taxonomy/data/manifest.json",
+      "upstream_path": "data/manifest.json",
+      "role": "upstream_data_manifest",
+      "copy_mode": "verbatim",
+      "sha256": "167874dbc5393a0fb026b0f1b5fa396167b180fdf6b79583eef64c25be3b9265"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/LICENSE",
+      "upstream_path": "LICENSE",
+      "role": "dataset_license",
+      "copy_mode": "verbatim",
+      "sha256": "6c16319398a96728ccca96a32b7441ac48e0c85cfde7055f95775150e7fd9a49"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/LICENSE-CODE",
+      "upstream_path": "LICENSE-CODE",
+      "role": "code_license",
+      "copy_mode": "verbatim",
+      "sha256": "2b229641d18edf08a2d7a6890d306c7350a3e3d65d43d1a8778f82ae8bcf3478"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/src/kg/prompt.txt",
+      "upstream_path": "src/kg/prompt.txt",
+      "role": "graph_extraction_contract",
+      "copy_mode": "verbatim",
+      "sha256": "be93aeab6d6ac765e6dfebbf90ae6199dd5db73b455d0bb4ae4927a14b38161a"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/src/kg/build_afterclass_exercises.py",
+      "upstream_path": "src/kg/build_afterclass_exercises.py",
+      "role": "exercise_enrichment_provenance",
+      "copy_mode": "verbatim",
+      "sha256": "fb3caf9a5fae706c107dcbf97bd2287af0a2ff6a19e1acf6f2b509e936464ae1"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/data/subject_specific_KG/math.json",
+      "upstream_path": "K12-KGraph/subject_specific_KG/math.json",
+      "role": "chinese_math_graph",
+      "copy_mode": "verbatim",
+      "sha256": "00ed25179bb4ad096c53b3965fe84a32afa708850de85db5ea4c9e0bacec8f14"
+    },
+    {
+      "source": "haolpku/K12-Dataset",
+      "path": "k12-kgraph/data/afterclass_exercises/math_8a_rjb.json",
+      "upstream_path": "K12-KGraph/afterclass_exercises/math_8a_rjb.json",
+      "role": "candidate_exercise_pool",
+      "copy_mode": "verbatim",
+      "sha256": "9279364b28fc8527c1276023e14a98baf5c0428b1c9693d173e02c76091bfafa"
+    }
+  ]
+}
