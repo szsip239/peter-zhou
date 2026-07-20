@@ -1,0 +1,93 @@
+{
+  "schema_version": "teachany_source_manifest.v1",
+  "source": "weponusa/teachany nested teachany skill",
+  "upstream_root": ".reference-projects/teachany/teachany",
+  "license": "MIT",
+  "vendored_at": "2026-07-01",
+  "assets": [
+    {
+      "path": "LICENSE",
+      "upstream_path": "LICENSE",
+      "role": "license_notice",
+      "copy_mode": "verbatim",
+      "sha256": "27e203448a14e2196823a9926ef6c82a97700fc36b7ee74e0631c2848ee111b4"
+    },
+    {
+      "path": "NOTICE.md",
+      "upstream_path": "NOTICE.md",
+      "role": "license_notice",
+      "copy_mode": "verbatim",
+      "sha256": "6906b8b5e2501ccf6e5f2cbd2eb5272f078198c9474a4a7cc75889ffa6f48c38"
+    },
+    {
+      "path": "references/phase1-checklist.md",
+      "upstream_path": "references/phase1-checklist.md",
+      "role": "phase1_contract_reference",
+      "copy_mode": "verbatim",
+      "sha256": "b345fe848b15fc54ab404242b2c83c70bbe2ebadf8e29eaf47ccfc5d4379d64b"
+    },
+    {
+      "path": "docs/content-richness-standards.md",
+      "upstream_path": "docs/content-richness-standards.md",
+      "role": "content_quality_reference",
+      "copy_mode": "verbatim",
+      "sha256": "7ba3578cc30541fe2564121517154310bc5a0a766c9d959a2e41d3325fdaf58a"
+    },
+    {
+      "path": "guides/interaction-patterns.md",
+      "upstream_path": "guides/interaction-patterns.md",
+      "role": "interaction_pattern_reference",
+      "copy_mode": "verbatim",
+      "sha256": "af4ca76781ab37e229a20807c11aca82d0494573aa2689b3e9dc8918f333dcd3"
+    },
+    {
+      "path": "guides/assessment.md",
+      "upstream_path": "guides/assessment.md",
+      "role": "assessment_reference",
+      "copy_mode": "verbatim",
+      "sha256": "5a19ff7bea21518843b62b0312714ad3dbe97fefd8711597f457c107b68b88a9"
+    },
+    {
+      "path": "guides/examples.md",
+      "upstream_path": "guides/examples.md",
+      "role": "example_design_reference",
+      "copy_mode": "verbatim",
+      "sha256": "6be91590a70dce7db5211931f261c575c68796a9d93b793aa3c0b706cedfcc59"
+    },
+    {
+      "path": "templates/course-skeleton-v2.html",
+      "upstream_path": "templates/course-skeleton-v2.html",
+      "role": "courseware_template_reference",
+      "copy_mode": "verbatim",
+      "sha256": "3b10c4aecc01ed2dec59e6ad7144c91600cf6bd2f493559f9fe1080729ecd816"
+    },
+    {
+      "path": "templates/content-section-templates-v2.html",
+      "upstream_path": "templates/content-section-templates-v2.html",
+      "role": "content_section_template_reference",
+      "copy_mode": "verbatim",
+      "sha256": "19cf9d3a4e49a05779fa8ba47bf30f69c9a699fab1829bee8792a7091ca3edbe"
+    },
+    {
+      "path": "scripts/validate-courseware.cjs",
+      "upstream_path": "scripts/validate-courseware.cjs",
+      "role": "validator_reference",
+      "copy_mode": "verbatim",
+      "sha256": "053b956b9f4a74362e398a18b5a0582d906cc033b16b2f96fcda33028df50019"
+    },
+    {
+      "path": "tech/math-animations.md",
+      "upstream_path": "tech/math-animations.md",
+      "role": "math_animation_reference",
+      "copy_mode": "verbatim",
+      "sha256": "44e469a453a155d422c5fe04ddb493acd889356ff1ce0a20f09bb308b92746fd"
+    },
+    {
+      "path": "tech/animation-toolchain.md",
+      "upstream_path": "tech/animation-toolchain.md",
+      "role": "animation_toolchain_reference",
+      "copy_mode": "verbatim",
+      "sha256": "b238e134a9804a667964f056ff09659f40c11f7731bf4b665f39ff6d2f16bb22"
+    }
+  ]
+}

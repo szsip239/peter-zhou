@@ -1,0 +1,62 @@
+{
+  "schema_version": "knowledge_exercise_verification_set.v1",
+  "topic_id": "math.complete-square-structure-inverse-and-completing",
+  "reviewed_on": "2026-07-11",
+  "reviewed_by": "peter-zhou-agent-native-review",
+  "verifications": [
+    {
+      "exercise_id": "k12.math_8a_rjb_ch14_s3_t136",
+      "practice_role": "prerequisite",
+      "target_node_ids": [
+        "pz.math.complete-square.middle-term",
+        "pz.math.complete-square.reverse-recognition"
+      ],
+      "checks": {
+        "answer_correct": true,
+        "notation_integrity": true,
+        "context_complete": true,
+        "unique_from_source_mistakes": true,
+        "node_alignment": true
+      },
+      "verified_answer": "(1) 是，a^2-4a+4=(a-2)^2；(2) 不是，缺少中间项；(3) 不是，中间项对应 c=1 时常数项应为 1；(4) 不是，中间项 ab 不是 2ab。",
+      "verified_analysis": "先由首末项确定候选平方根，再逐项检查中间项是否恰好为正负两倍乘积。",
+      "verification_note": "题干完整、无图表依赖，适合检查完全平方结构识别。"
+    },
+    {
+      "exercise_id": "k12.math_8a_rjb_ch14_s2_t125",
+      "practice_role": "core",
+      "target_node_ids": [
+        "pz.math.complete-square.cross-products",
+        "pz.math.complete-square.forward-expansion"
+      ],
+      "checks": {
+        "answer_correct": true,
+        "notation_integrity": true,
+        "context_complete": true,
+        "unique_from_source_mistakes": true,
+        "node_alignment": true
+      },
+      "verified_answer": "(1) x^2+12x+36；(2) y^2-10y+25；(3) 4x^2-20x+25；(4) 9x^2/16-xy+4y^2/9。",
+      "verified_analysis": "把括号中的两部分完整看成 A、B，再使用 A^2±2AB+B^2，重点检查负号、分数系数与交叉项。",
+      "verification_note": "四个小题覆盖正号、负号、负系数和分数系数，适合作为核心应用。"
+    },
+    {
+      "exercise_id": "k12.math_8a_rjb_ch14_s2_t128",
+      "practice_role": "transfer",
+      "target_node_ids": [
+        "pz.math.complete-square.formula-combination",
+        "pz.math.complete-square.whole-substitution"
+      ],
+      "checks": {
+        "answer_correct": true,
+        "notation_integrity": true,
+        "context_complete": true,
+        "unique_from_source_mistakes": true,
+        "node_alignment": true
+      },
+      "verified_answer": "(1) a^2+4ab+4b^2-2a-4b+1；(2) 4x^2-y^2-2yz-z^2。",
+      "verified_analysis": "先把 a+2b 或 y+z 看作整体，再分别选择完全平方或平方差公式。",
+      "verification_note": "要求先整理整体再选公式，适合作为组合与迁移任务。"
+    }
+  ]
+}

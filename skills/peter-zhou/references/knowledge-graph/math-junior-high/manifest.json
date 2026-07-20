@@ -1,0 +1,24 @@
+{
+  "counts": {
+    "edges": 424,
+    "exercises": 256,
+    "nodes": 557
+  },
+  "files": {
+    "exercises.json": {
+      "bytes": 320258,
+      "sha256": "f4d8a4f8eb6217d4614c9e568869423a80db8214b5a923b551f8ab1ef62c65af"
+    },
+    "graph.json": {
+      "bytes": 827898,
+      "sha256": "b06a3e722dc3428347a8d6d37f5fa53e2819f6b74e6b85eaeca45c6636b0574b"
+    }
+  },
+  "graph_version": "k12-6c629a5-pz-normalizer-v1",
+  "schema_version": "knowledge_graph_seed_manifest.v1",
+  "source_manifest_schema": "knowledge_graph_source_manifest.v1",
+  "source_revisions": {
+    "haolpku/K12-Dataset": "6c629a5",
+    "withmarbleapp/os-taxonomy": "96a7933"
+  }
+}

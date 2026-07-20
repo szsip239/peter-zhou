@@ -1,0 +1,35 @@
+.pzh-tutor-card {
+  border: 4px solid #172118;
+  background: #fff7cc;
+  box-shadow: 7px 7px 0 #081008;
+  padding: clamp(18px, 2vw, 26px);
+  display: grid;
+  gap: 14px;
+}
+
+.pzh-tutor-card h3 {
+  color: #6f4b2b;
+}
+
+.pzh-tutor-card ul {
+  display: grid;
+  gap: 8px;
+}
+
+.pzh-tutor-card button {
+  width: 100%;
+  text-align: left;
+  border: 3px solid #172118;
+  background: #fffdf3;
+  box-shadow: 4px 4px 0 #081008;
+  padding: 11px 13px;
+  cursor: pointer;
+  color: #192118;
+  font-weight: 800;
+}
+
+.pzh-tutor-card .pzh-copy-state {
+  min-height: 24px;
+  color: #246b35;
+  font-weight: 900;
+}

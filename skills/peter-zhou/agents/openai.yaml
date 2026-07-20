@@ -1,0 +1,4 @@
+interface:
+  display_name: "Peter Zhou"
+  short_description: "错题识别、入库、讲解、订正和知识点学习导航 skill"
+  default_prompt: "使用 $peter-zhou 打开我的学习驾驶舱，显示错题状态和下一步操作。"

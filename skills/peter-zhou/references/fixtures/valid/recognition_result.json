@@ -1,0 +1,53 @@
+{
+  "source_file_name": "IMG_2026620_152551.pdf",
+  "paper_id": "2026620-152551",
+  "paper_name": "June math practice",
+  "paper_date": "2026-06-20",
+  "subject": "math",
+  "model": {
+    "provider": "native-agent",
+    "model": "agent-vision",
+    "fallback_used": false
+  },
+  "wrong_questions": [
+    {
+      "question_number": "1",
+      "page_number": 1,
+      "question_kind": "text",
+      "is_wrong": true,
+      "crop_regions": [
+        {
+          "page_number": 1,
+          "image_ref": "page",
+          "bbox": {
+            "x": 0,
+            "y": 0,
+            "width": 1000,
+            "height": 1000
+          },
+          "description": "top-left question area"
+        }
+      ],
+      "context_text": "",
+      "original_question": "1 + 1 = ?",
+      "formula_latex": [
+        {
+          "text": "1 + 1 = ?",
+          "latex": "1+1=\\,?"
+        }
+      ],
+      "student_answer": "3",
+      "correct_answer": "2",
+      "simple_mistake_analysis": "Arithmetic slip.",
+      "solution_outline": "Recalculate the single-digit addition.",
+      "knowledge_tags": [
+        {
+          "tag": "integer addition",
+          "subject": "math",
+          "confidence": 0.9
+        }
+      ],
+      "confidence": 0.86
+    }
+  ]
+}

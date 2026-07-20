@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Peter Zhou Answer Submission MVP</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --ink: #182018;
+        --muted: #516052;
+        --paper: #fbfaf2;
+        --panel: #ffffff;
+        --line: #223225;
+        --accent: #177245;
+        --accent-2: #2f76a2;
+        --warn: #9b5b00;
+        font-family:
+          ui-sans-serif,
+          system-ui,
+          -apple-system,
+          BlinkMacSystemFont,
+          "Segoe UI",
+          sans-serif;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+      }
+
+      main {
+        width: min(1180px, calc(100vw - 32px));
+        margin: 0 auto;
+        padding: 28px 0 48px;
+      }
+
+      header {
+        border: 3px solid var(--line);
+        background: #fff9df;
+        padding: 18px 20px;
+        box-shadow: 6px 6px 0 #c9b47a;
+      }
+
+      h1,
+      h2,
+      h3,
+      p {
+        margin-top: 0;
+      }
+
+      h1 {
+        font-size: 1.55rem;
+        margin-bottom: 8px;
+      }
+
+      header p {
+        margin-bottom: 0;
+        color: var(--muted);
+        line-height: 1.55;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+        gap: 18px;
+        margin-top: 22px;
+        align-items: start;
+      }
+
+      section {
+        border: 3px solid var(--line);
+        background: var(--panel);
+        padding: 18px;
+      }
+
+      .practice-item {
+        border-top: 2px solid #d8dfd5;
+        padding-top: 16px;
+        margin-top: 16px;
+      }
+
+      .meta {
+        color: var(--muted);
+        font-size: 0.92rem;
+        margin-bottom: 10px;
+      }
+
+      label {
+        display: block;
+        font-weight: 750;
+        margin-bottom: 6px;
+      }
+
+      textarea,
+      input {
+        width: 100%;
+        border: 2px solid #a9b3a5;
+        border-radius: 0;
+        padding: 10px 11px;
+        font: inherit;
+        background: #fff;
+      }
+
+      textarea {
+        min-height: 82px;
+        resize: vertical;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 16px;
+      }
+
+      button {
+        border: 3px solid var(--line);
+        background: #e9f7ed;
+        color: var(--ink);
+        padding: 10px 14px;
+        font: inherit;
+        font-weight: 800;
+        cursor: pointer;
+        box-shadow: 3px 3px 0 #a9bcae;
+      }
+
+      button.primary {
+        background: #d6f2e2;
+      }
+
+      button.secondary {
+        background: #dbeefa;
+      }
+
+      button:disabled {
+        cursor: not-allowed;
+        opacity: 0.55;
+      }
+
+      .status {
+        border-left: 6px solid var(--accent);
+        background: #edf8f0;
+        padding: 10px 12px;
+        color: #123d24;
+        line-height: 1.5;
+      }
+
+      .status.warn {
+        border-color: var(--warn);
+        background: #fff3d8;
+        color: #583200;
+      }
+
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: #121812;
+        color: #eef6ec;
+        padding: 14px;
+        min-height: 360px;
+        margin: 12px 0 0;
+        overflow: auto;
+        font-size: 0.85rem;
+        line-height: 1.45;
+      }
+
+      .route-card {
+        border: 2px solid #d8dfd5;
+        padding: 14px;
+        margin-top: 14px;
+      }
+
+      .route-card h3 {
+        font-size: 1rem;
+        margin-bottom: 6px;
+      }
+
+      .route-card p {
+        color: var(--muted);
+        line-height: 1.55;
+        margin-bottom: 10px;
+      }
+
+      @media (max-width: 880px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>答题结果提交 MVP</h1>
+        <p>
+          同一份静态 HTML 同时验证两个方案：下载提交 JSON，以及通过浏览器目录授权直接写入
+          <code>data/answer-submissions/inbox/</code>。页面只保存学生答案，不内置标准答案。
+        </p>
+      </header>
+
+      <div class="grid">
+        <section aria-labelledby="practice-title">
+          <h2 id="practice-title">练一下</h2>
+          <p class="meta">样例来源：explanation-math-0001。草稿会自动保存在当前浏览器。</p>
+
+          <div class="practice-item" data-item-id="inline-0001">
+            <h3>1. 完全分类讨论</h3>
+            <p>已知 <strong>(2x - 3)^(x+3) - 1 = 0</strong>，求 x 的所有可能值。</p>
+            <label for="answer-inline-0001">答：</label>
+            <textarea id="answer-inline-0001" data-answer-for="inline-0001"></textarea>
+          </div>
+
+          <div class="practice-item" data-item-id="inline-0002">
+            <h3>2. 换一个底数</h3>
+            <p>已知 <strong>(x - 2)^(x-1) = 1</strong>，求 x 的所有可能值。</p>
+            <label for="answer-inline-0002">答：</label>
+            <textarea id="answer-inline-0002" data-answer-for="inline-0002"></textarea>
+          </div>
+
+          <div class="practice-item" data-item-id="original-0001">
+            <h3>3. 原题重做入口样例</h3>
+            <p>这题模拟电子订正卷里的原题重做项，目标是写回 <code>math-0001</code>。</p>
+            <label for="answer-original-0001">答：</label>
+            <textarea id="answer-original-0001" data-answer-for="original-0001"></textarea>
+          </div>
+
+          <div class="actions">
+            <button class="primary" id="save-draft">保存草稿</button>
+            <button id="clear-draft">清空草稿</button>
+          </div>
+        </section>
+
+        <section aria-labelledby="submit-title">
+          <h2 id="submit-title">提交路径对比</h2>
+          <div id="status" class="status">已就绪。先输入答案，再测试两种提交方式。</div>
+
+          <div class="route-card">
+            <h3>方案 A：下载 JSON</h3>
+            <p>兼容性最好。用户把文件交给 agent，agent 导入并批改。</p>
+            <button class="primary" id="download-json">下载提交 JSON</button>
+          </div>
+
+          <div class="route-card">
+            <h3>方案 B：直接写入 inbox</h3>
+            <p>需要 Chromium File System Access API。用户必须手动选择 inbox 目录，页面不能静默写本地文件。</p>
+            <div class="actions">
+              <button class="secondary" id="choose-dir">选择 inbox 目录</button>
+              <button class="secondary" id="write-inbox" disabled>写入 inbox</button>
+            </div>
+          </div>
+
+          <h3>当前提交 JSON</h3>
+          <pre id="preview" aria-live="polite"></pre>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const draftKey = "peter-zhou:prototype:answer-submission-mvp";
+      let inboxDirectoryHandle = null;
+
+      const inlineQuestions = {
+        "inline-0001": {
+          question: "已知 (2x - 3)^(x+3) - 1 = 0，求 x 的所有可能值。",
+          linked_wrong_question_ids: ["math-0001"],
+          grading_ref: {
+            artifact_kind: "explanation_artifact",
+            explanation_id: "explanation-math-0001",
+            inline_practice_key: "inline-0001",
+          },
+        },
+        "inline-0002": {
+          question: "已知 (x - 2)^(x-1) = 1，求 x 的所有可能值。",
+          linked_wrong_question_ids: ["math-0001"],
+          grading_ref: {
+            artifact_kind: "explanation_artifact",
+            explanation_id: "explanation-math-0001",
+            inline_practice_key: "inline-0002",
+          },
+        },
+      };
+
+      function nowIso() {
+        return new Date().toISOString();
+      }
+
+      function submissionId() {
+        const compact = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
+        return `submission-${compact}`;
+      }
+
+      function answers() {
+        return [...document.querySelectorAll("[data-answer-for]")].reduce((acc, field) => {
+          acc[field.dataset.answerFor] = field.value;
+          return acc;
+        }, {});
+      }
+
+      function buildSubmission() {
+        const currentAnswers = answers();
+        const createdAt = nowIso();
+        return {
+          schema_version: "answer_submission_bundle.v1",
+          submission_id: submissionId(),
+          submission_source: "explanation_practice_html",
+          client_status: "submitted",
+          created_at: createdAt,
+          submitted_at: createdAt,
+          source_artifact: {
+            artifact_kind: "explanation_page",
+            explanation_id: "explanation-math-0001",
+            wrong_question_id: "math-0001",
+            html_ref: "explanation-pages/math/explanation-math-0001/index.html",
+          },
+          items: [
+            ...Object.entries(inlineQuestions).map(([key, question], index) => ({
+              submission_item_id: `item-${String(index + 1).padStart(4, "0")}`,
+              target_kind: "inline_explanation_practice",
+              subject: "math",
+              linked_wrong_question_ids: question.linked_wrong_question_ids,
+              question_snapshot: question.question,
+              grading_ref: question.grading_ref,
+              answer_format: "text",
+              student_answer: currentAnswers[key] || "",
+              answered_at: createdAt,
+            })),
+            {
+              submission_item_id: "item-0003",
+              target_kind: "original_wrong_question",
+              subject: "math",
+              wrong_question_id: "math-0001",
+              answer_format: "text",
+              student_answer: currentAnswers["original-0001"] || "",
+              answered_at: createdAt,
+            },
+          ],
+        };
+      }
+
+      function fileName(bundle) {
+        return `${bundle.submission_id}.json`;
+      }
+
+      function renderPreview() {
+        document.querySelector("#preview").textContent = JSON.stringify(buildSubmission(), null, 2);
+      }
+
+      function setStatus(message, kind = "ok") {
+        const status = document.querySelector("#status");
+        status.textContent = message;
+        status.className = kind === "warn" ? "status warn" : "status";
+      }
+
+      function saveDraft() {
+        localStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            saved_at: nowIso(),
+            answers: answers(),
+          }),
+        );
+        setStatus("草稿已保存到当前浏览器。");
+      }
+
+      function restoreDraft() {
+        const raw = localStorage.getItem(draftKey);
+        if (!raw) {
+          renderPreview();
+          return;
+        }
+        try {
+          const draft = JSON.parse(raw);
+          Object.entries(draft.answers || {}).forEach(([key, value]) => {
+            const field = document.querySelector(`[data-answer-for="${key}"]`);
+            if (field) field.value = value;
+          });
+          setStatus(`已恢复浏览器草稿：${draft.saved_at}`);
+        } catch {
+          setStatus("草稿无法解析，已忽略。", "warn");
+        }
+        renderPreview();
+      }
+
+      function downloadJson() {
+        const bundle = buildSubmission();
+        const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = fileName(bundle);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        setStatus(`已触发下载：${fileName(bundle)}`);
+      }
+
+      async function chooseInboxDirectory() {
+        if (!("showDirectoryPicker" in window)) {
+          setStatus("当前浏览器不支持 File System Access API。方案 B 不可用。", "warn");
+          return;
+        }
+        inboxDirectoryHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+        document.querySelector("#write-inbox").disabled = false;
+        setStatus(`已选择目录：${inboxDirectoryHandle.name}`);
+      }
+
+      async function writeInbox() {
+        if (!inboxDirectoryHandle) {
+          setStatus("请先选择 inbox 目录。", "warn");
+          return;
+        }
+        const bundle = buildSubmission();
+        const handle = await inboxDirectoryHandle.getFileHandle(fileName(bundle), { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(JSON.stringify(bundle, null, 2));
+        await writable.close();
+        setStatus(`已写入所选目录：${fileName(bundle)}`);
+      }
+
+      document.querySelector("#save-draft").addEventListener("click", () => {
+        saveDraft();
+        renderPreview();
+      });
+      document.querySelector("#clear-draft").addEventListener("click", () => {
+        localStorage.removeItem(draftKey);
+        document.querySelectorAll("[data-answer-for]").forEach((field) => {
+          field.value = "";
+        });
+        setStatus("草稿已清空。");
+        renderPreview();
+      });
+      document.querySelector("#download-json").addEventListener("click", downloadJson);
+      document.querySelector("#choose-dir").addEventListener("click", () => {
+        chooseInboxDirectory().catch((error) => setStatus(`选择目录失败：${error.message}`, "warn"));
+      });
+      document.querySelector("#write-inbox").addEventListener("click", () => {
+        writeInbox().catch((error) => setStatus(`写入失败：${error.message}`, "warn"));
+      });
+      document.querySelectorAll("[data-answer-for]").forEach((field) => {
+        field.addEventListener("input", () => {
+          saveDraft();
+          renderPreview();
+        });
+      });
+
+      if (!("showDirectoryPicker" in window)) {
+        document.querySelector("#choose-dir").disabled = true;
+      }
+      restoreDraft();
+    </script>
+  </body>
+</html>

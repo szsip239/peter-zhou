@@ -1,0 +1,35 @@
+# Gotchas
+
+- The old K12 reference skill mentions OCR in places. That conflicts with Peter Zhou's requirement: recognition must be model-vision first.
+- `.reference-projects/` is ignored by git. Future agents should not expect those files to exist after a fresh clone unless the references are pulled separately.
+- The input location is a private first-use setting. Never assume a drive letter, home directory, host name, or remote-access mechanism.
+- Page order can be non-contiguous. Recognition logic must not assume filename or visual order equals exam order without checking page numbers and question continuity.
+- Teacher-marked papers and unmarked papers have different flows: marked papers focus on marked-wrong questions; unmarked papers require grading first.
+- Raw PDF support is provider-specific. The reliable baseline is to render PDF pages to images and run vision recognition over those page images.
+- The source scan is top-level only and supports `.pdf`, `.png`, `.jpg`, and `.jpeg` in the baseline. Do not add recursive scanning or extra formats without a new product decision.
+- Standalone image files are not implicitly merged into one paper. If image grouping is needed later, define an explicit naming or manifest rule first.
+- Scripts drive deterministic ingestion and JSON persistence, but the agent drives visual interpretation. Do not move handwriting, teacher-mark, grading, or teaching judgments into OCR-style scripted logic.
+- Do not let an LLM directly maintain durable JSON files. Use LLM output as structured candidate data, then validate and write through scripts.
+- If native agent vision fails, the fallback provider is Volcengine Ark with `doubao-seed-2.0-pro`; credentials must stay outside committed docs and scripts.
+- LearningProfile personalization does not mean multi-user support. Do not add student ids unless a future requirement explicitly asks for them.
+- TeachAny has full HTML courseware/publishing machinery, but Peter Zhou should adapt only the useful explanation-page patterns unless a later task explicitly asks to publish TeachAny courseware.
+- TeachAny's validators require TTS, knowledge graph, AI tutor, slide counts, and publish metadata for TeachAny courseware. Peter Zhou should only borrow the relevant local validation ideas: no placeholders, real local assets, useful interaction, diagnostic feedback, and page structure.
+- K12 Smart Teacher's practice generator is a narrow sample, not a reusable question bank. Use it for output-shape inspiration only.
+- External video, iframe, simulation, and resource URLs from reference docs are time-sensitive. Video search is not default; when a user explicitly asks for videos, re-verify links before storing recommendations or embedding them.
+- Reference project code and templates should be treated as inspiration unless licensing is explicitly checked. Prefer reimplementation; if copying MIT-licensed TeachAny skill snippets later, preserve the required notices.
+- Generating a correction paper does not mean the student has attempted it. Attempts and mastery counters update only after a returned completed paper is graded.
+- Printable correction PDFs must remain usable in grayscale; do not rely on color-only section meaning from the K12 reference layout.
+- Do not print raw wrong-question screenshots in correction PDFs. They can leak student answers or teacher corrections. Use clean reconstructed question text plus `student_facing_assets[]` for visual questions.
+- Correction papers may mix subjects, but `PracticeQuestionRecord` entries remain single-subject. Treat the paper as a mixed container, not a cross-subject practice record.
+- Do not print answers or grading keys in the student-facing correction PDF.
+- Do not persist or print reading-comprehension subquestions without their required passage/context. Store the passage or enough excerpt in `context_text` for both English and Chinese reading questions. If the question says "结合本文/文章/全文/选文", do not replace the original text with a one-sentence summary.
+- Multiple-choice options in correction PDFs should render inline with extra spacing when the option group fits. If the stem is long, put the whole option group on the next line while keeping A/B/C/D inline; split A/B/C/D onto separate lines only when the option group itself is too long.
+- Do not require QR codes for correction-paper matching; use the printed plain-text id and saved metadata.
+- Knowledge-point learning pages are archived/reused HTML artifacts, not tracked learning sessions. Do not add completion/progress records for them unless the product requirement changes.
+- Xiaohei-style teaching illustrations are for cognitive anchors, not exact academic diagrams. Do not use them to replace geometry figures, function graphs, force/circuit diagrams, chemical structures, source reading passages, or any source data required to solve a problem.
+- Overview is computed on demand. Do not introduce aggregate tables for totals, progress, weak tags, or recent activity.
+- Source document duplicate detection intentionally uses only the source file name. Renaming an already-processed file can create a new import, and a different file with the same name can be skipped as already processed.
+- Same-file-name source documents with `processed` or `confirmed` status should not be automatically reprocessed. Only failed source documents are retry candidates.
+- `paper_date` intentionally comes only from the source file name. Do not backfill it from visual paper content, EXIF, creation time, or modification time.
+- Generated practice questions may link to multiple original wrong questions, but only within one subject. Do not create cross-subject `PracticeQuestionRecord` entries.
+- Video recommendations are external, time-sensitive references. Store them on `ExplanationArtifact`, not on `RawMistakeRecord`, and do not generate them by default.

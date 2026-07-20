@@ -1,0 +1,292 @@
+{
+  "schema_version": "knowledge_topic_overlay.v1",
+  "topic_key": "power-equals-one",
+  "asset_origin": "packaged_reviewed",
+  "verification_status": "packaged_reviewed",
+  "topic_id": "math.power-equals-one-classification",
+  "title": "幂等于 1 的条件与分类讨论",
+  "subject": "math",
+  "stage": "junior_high",
+  "base_graph_version": "k12-6c629a5-pz-normalizer-v1",
+  "review_status": "reviewed",
+  "source_refs": [
+    "haolpku/K12-Dataset:math_7a_rjb_cpt23",
+    "haolpku/K12-Dataset:math_7a_rjb_cpt27",
+    "haolpku/K12-Dataset:math_8a_rjb_cpt73",
+    "student-evidence:math-0011",
+    "student-evidence:math-0025"
+  ],
+  "source_node_ids": [
+    "k12.math_7a_rjb_cpt23",
+    "k12.math_7a_rjb_cpt25",
+    "k12.math_7a_rjb_cpt27",
+    "k12.math_8a_rjb_cpt73",
+    "k12.math_8a_rjb_cpt74"
+  ],
+  "nodes": [
+    {
+      "node_id": "pz.math.power-one.result-structure",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "七至八年级",
+      "kind": "concept",
+      "canonical_name": "幂等于 1 的结果结构",
+      "aliases": ["A的B次方等于1", "幂为1分类"],
+      "description": "从结果 1 反推底数与指数的可能结构，而不是把它当成普通指数方程硬算。",
+      "first_principle": "乘方会重复乘同一个底数；要让最终乘积保持为 1，稳定入口只有底数本身为 1、成对出现的 -1，或根本不乘任何次的零指数。",
+      "formula": "A^B=1",
+      "examples": ["1^B=1", "(-1)^{2k}=1", "A^0=1（A≠0）"],
+      "mastery_evidence": ["能先列结构入口再代入未知量", "能说明三种入口各自的附加条件"],
+      "assessment_prompt": "不解具体方程，先写出 A^B=1 的分类框架。",
+      "misconceptions": ["只想到指数为0", "认为底数只能为1"],
+      "animation_kind": "three-entry-reveal",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["k12.math_7a_rjb_cpt23", "k12.math_8a_rjb_cpt73"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.base-one",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "七至八年级",
+      "kind": "concept",
+      "canonical_name": "底数为 1 的恒等分支",
+      "aliases": ["一的任意次幂"],
+      "description": "当幂在题目定义范围内时，底数为 1 会直接得到结果 1。",
+      "first_principle": "重复相乘的每个因数都是 1，乘多少次都不会改变乘积。",
+      "formula": "1^B=1",
+      "examples": ["(2x-3)=1 时先求 x，再检查原式有定义"],
+      "mastery_evidence": ["能由 A=1 解出候选值", "会把候选值代回原式检查"],
+      "assessment_prompt": "在 (x-4)^{x+1}=1 中先求底数为 1 的候选。",
+      "misconceptions": ["求出 A=1 后不回代", "把 A=1 误写成 B=1"],
+      "animation_kind": "identity-factor-repeat",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["k12.math_7a_rjb_cpt25"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.zero-exponent",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "八年级",
+      "kind": "concept",
+      "canonical_name": "零指数分支与非零底数",
+      "aliases": ["零次幂", "指数为0"],
+      "description": "指数为 0 时结果为 1，但底数必须非零。",
+      "first_principle": "A^m÷A^m=1 推出 A^{m-m}=A^0=1，这个推导先要求除数 A^m 不为 0，所以 A≠0 不是附加记忆，而是定义来源。",
+      "formula": "A^0=1（A≠0）",
+      "examples": ["(x-4)^{x+1} 中 x=-1 时底数为 -5，可进入零指数分支"],
+      "mastery_evidence": ["指数为0后主动检查底数非零", "能排除 0^0"],
+      "assessment_prompt": "说明为什么 u^0=1 需要 u≠0。",
+      "misconceptions": ["把 0^0 当成 1", "只令指数为0，不检查底数"],
+      "animation_kind": "quotient-to-zero-exponent",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["k12.math_8a_rjb_cpt73", "k12.math_8a_rjb_cpt74"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.negative-one-even",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "七至八年级",
+      "kind": "concept",
+      "canonical_name": "底数为 -1 的偶整数分支",
+      "aliases": ["负一偶次幂", "奇偶分类"],
+      "description": "底数为 -1 时，指数必须是使原式有定义的偶整数，结果才为 1。",
+      "first_principle": "两个 -1 相乘会配成一个 1；只有完整配对的偶数个 -1 才不留下负号，因此必须检查指数既是整数又是偶数。",
+      "formula": "(-1)^{2k}=1（k为整数）",
+      "examples": ["(-1)^4=1", "(-1)^3=-1"],
+      "mastery_evidence": ["能同时检查整数性与偶性", "能排除奇数指数候选"],
+      "assessment_prompt": "底数为 -1 后，还必须检查指数的哪两个性质？",
+      "misconceptions": ["只要底数为-1就保留", "只看偶数而不检查指数是否为整数"],
+      "animation_kind": "negative-pair-cancellation",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["k12.math_7a_rjb_cpt27"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.admissibility",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "八年级",
+      "kind": "skill",
+      "canonical_name": "幂表达式的定义域与候选合法性",
+      "aliases": ["边界条件", "候选值合法性"],
+      "description": "对每个分类候选检查底数、指数类型以及原式是否有定义。",
+      "first_principle": "分类给出的只是候选入口，不是最终答案；原式的定义规则决定候选能否真正进入。",
+      "formula": "候选值 → 定义域检查 → 原式回代",
+      "examples": ["指数为0时排除底数同时为0", "底数为-1时检查指数为偶整数"],
+      "mastery_evidence": ["能为每个候选写出合法性检查", "能识别分支重合但不重复计数"],
+      "assessment_prompt": "为什么分类求出的 x 不能直接抄进答案？",
+      "misconceptions": ["分类后不验根", "把同一候选在两个分支中重复写两次"],
+      "animation_kind": "candidate-filter-gate",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["k12.math_8a_rjb_cpt73"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.classification-workflow",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "八年级",
+      "kind": "skill",
+      "canonical_name": "幂等于 1 的三分支分类流程",
+      "aliases": ["分类讨论流程", "三扇门"],
+      "description": "按底数为1、底数为-1且指数为偶整数、指数为0且底数非0三个分支求候选。",
+      "first_principle": "分类必须互相独立地列全，再由条件过滤；不能因为先找到一个答案就停止。",
+      "formula": "A=1；或 A=-1 且 B∈2Z；或 B=0 且 A≠0",
+      "examples": ["(x-4)^{x+1}=1 分别从三条分支得到 x=5、3、-1"],
+      "mastery_evidence": ["能不遗漏地列出三分支", "能在每个分支旁写限制条件"],
+      "assessment_prompt": "完整求解 (x-4)^{x+1}=1。",
+      "misconceptions": ["找到一个解就停止", "把三个条件用且连接"],
+      "animation_kind": "three-branch-candidate-board",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["student-evidence:math-0011", "student-evidence:math-0025"]}],
+      "review_status": "reviewed"
+    },
+    {
+      "node_id": "pz.math.power-one.substitution-check",
+      "subject": "math",
+      "stage": "junior_high",
+      "grade": "八年级",
+      "kind": "skill",
+      "canonical_name": "候选值回代与去重",
+      "aliases": ["回代验算", "分类答案去重"],
+      "description": "把所有候选代回原幂表达式，检查定义与结果并合并重复候选。",
+      "first_principle": "代数变形只保证候选满足某个局部条件，原式回代才同时检查全部条件。",
+      "formula": "x候选 → A(x)、B(x) → A(x)^{B(x)}",
+      "examples": ["x=3 时 (-1)^4=1；x=-1 时 (-5)^0=1"],
+      "mastery_evidence": ["能逐个回代并写出结果", "能去除无定义、奇次负一和重复候选"],
+      "assessment_prompt": "对三分支得到的候选逐一回代验算。",
+      "misconceptions": ["只检查分类方程不检查原式", "重复记录同一候选"],
+      "animation_kind": "candidate-substitution-check",
+      "provenance": [{"source": "peter-zhou-curation", "based_on": ["student-evidence:math-0011", "student-evidence:math-0025"]}],
+      "review_status": "reviewed"
+    }
+  ],
+  "edges": [
+    {"edge_id": "pz.po.edge.001", "source_node_id": "k12.math_7a_rjb_cpt23", "target_node_id": "pz.math.power-one.result-structure", "relation": "prerequisite_of", "strength": "hard", "reason": "需要先理解乘方表示重复相乘。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.002", "source_node_id": "k12.math_7a_rjb_cpt25", "target_node_id": "pz.math.power-one.base-one", "relation": "prerequisite_of", "strength": "hard", "reason": "识别底数是建立恒等分支的前提。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.003", "source_node_id": "k12.math_8a_rjb_cpt73", "target_node_id": "pz.math.power-one.zero-exponent", "relation": "prerequisite_of", "strength": "hard", "reason": "零指数来自整数指数幂定义。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.004", "source_node_id": "k12.math_7a_rjb_cpt27", "target_node_id": "pz.math.power-one.negative-one-even", "relation": "prerequisite_of", "strength": "hard", "reason": "负数幂的奇偶规律决定 -1 分支。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.005", "source_node_id": "pz.math.power-one.result-structure", "target_node_id": "pz.math.power-one.classification-workflow", "relation": "prerequisite_of", "strength": "hard", "reason": "先理解结果结构，再完整列分支。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.006", "source_node_id": "pz.math.power-one.base-one", "target_node_id": "pz.math.power-one.classification-workflow", "relation": "prerequisite_of", "strength": "hard", "reason": "底数为1是分类入口之一。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.007", "source_node_id": "pz.math.power-one.zero-exponent", "target_node_id": "pz.math.power-one.classification-workflow", "relation": "prerequisite_of", "strength": "hard", "reason": "零指数及非零底数是分类入口之一。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.008", "source_node_id": "pz.math.power-one.negative-one-even", "target_node_id": "pz.math.power-one.classification-workflow", "relation": "prerequisite_of", "strength": "hard", "reason": "负一偶整数是分类入口之一。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.009", "source_node_id": "pz.math.power-one.admissibility", "target_node_id": "pz.math.power-one.classification-workflow", "relation": "prerequisite_of", "strength": "hard", "reason": "每个分支都必须携带合法性条件。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.010", "source_node_id": "pz.math.power-one.classification-workflow", "target_node_id": "pz.math.power-one.substitution-check", "relation": "prerequisite_of", "strength": "hard", "reason": "分类得到候选后必须统一回代。", "review_status": "reviewed"},
+    {"edge_id": "pz.po.edge.011", "source_node_id": "k12.math_8a_rjb_cpt74", "target_node_id": "pz.math.power-one.admissibility", "relation": "related_to", "strength": null, "reason": "整数指数扩展强调底数非零的定义边界。", "review_status": "reviewed"}
+  ],
+  "teaching_groups": [
+    {
+      "group_id": "why-one-has-three-entries",
+      "title": "结果为什么会停在 1",
+      "core_node_id": "pz.math.power-one.result-structure",
+      "member_node_ids": ["pz.math.power-one.result-structure", "pz.math.power-one.base-one", "pz.math.power-one.zero-exponent"],
+      "learning_goal": "从重复相乘理解底数为1与零指数两种稳定入口。",
+      "metaphor": "像三扇通往同一房间的门：门不同，但终点都写着 1。",
+      "variant_example": "u^0=1 不是无条件成立，u=0 时这扇门不存在。",
+      "animation_kind": "three-entry-result-machine",
+      "storyboard": ["展示 A^B 的重复相乘", "固定底数为1", "把相同幂相除得到零指数", "标出 A≠0"]
+    },
+    {
+      "group_id": "negative-one-needs-pairs",
+      "title": "-1 为什么必须成对",
+      "core_node_id": "pz.math.power-one.negative-one-even",
+      "member_node_ids": ["pz.math.power-one.negative-one-even", "pz.math.power-one.admissibility"],
+      "learning_goal": "理解 -1 分支必须同时满足整数性、偶性和原式定义。",
+      "metaphor": "每两个负号配成一个正号；落单的负号会让结果变成 -1。",
+      "variant_example": "底数为 -1 但指数为 3 时，结果仍是 -1，不能保留。",
+      "animation_kind": "negative-one-pairing",
+      "storyboard": ["排出若干个 -1", "两个一组配对", "比较奇数与偶数", "通过合法性闸门"]
+    },
+    {
+      "group_id": "classify-filter-check",
+      "title": "先列全，再过滤，最后回代",
+      "core_node_id": "pz.math.power-one.classification-workflow",
+      "member_node_ids": ["pz.math.power-one.classification-workflow", "pz.math.power-one.substitution-check"],
+      "learning_goal": "完整列出三分支，求候选、检查条件并回代去重。",
+      "metaphor": "像机场三条安检通道：先分流，再查证件，最后才进入候机厅。",
+      "variant_example": "(x-4)^{x+1}=1 的三个分支分别给出 x=5、3、-1。",
+      "animation_kind": "branch-filter-merge",
+      "storyboard": ["展开三分支", "各自求候选", "删除不合法候选", "回代并合并答案"]
+    }
+  ],
+  "learning_units": [
+    {
+      "unit_id": "power-equals-one-classification",
+      "title": "幂等于 1：三分支与边界检查",
+      "learning_goal": "理解三种结果机制，完整分类并用定义域和回代得到最终答案。",
+      "teaching_group_ids": ["why-one-has-three-entries", "negative-one-needs-pairs", "classify-filter-check"],
+      "target_node_ids": [
+        "pz.math.power-one.result-structure",
+        "pz.math.power-one.base-one",
+        "pz.math.power-one.zero-exponent",
+        "pz.math.power-one.negative-one-even",
+        "pz.math.power-one.admissibility",
+        "pz.math.power-one.classification-workflow",
+        "pz.math.power-one.substitution-check"
+      ],
+      "recommended_minutes": 8,
+      "next_unit_ids": []
+    }
+  ],
+  "wrong_question_mappings": [
+    {
+      "wrong_question_id": "math-0011",
+      "knowledge_refs": [
+        {"node_id": "pz.math.power-one.classification-workflow", "role": "primary", "rationale": "学生只保留指数为0分支，遗漏底数为1和-1偶整数。"},
+        {"node_id": "pz.math.power-one.negative-one-even", "role": "secondary", "rationale": "x=1 对应底数-1且指数4。"},
+        {"node_id": "pz.math.power-one.result-structure", "role": "prerequisite", "rationale": "需要先建立结果1的三种来源。"}
+      ]
+    },
+    {
+      "wrong_question_id": "math-0025",
+      "knowledge_refs": [
+        {"node_id": "pz.math.power-one.classification-workflow", "role": "primary", "rationale": "学生遗漏指数为0且底数非0的 a=3。"},
+        {"node_id": "pz.math.power-one.zero-exponent", "role": "secondary", "rationale": "a=3 时指数为0且底数3非0。"},
+        {"node_id": "pz.math.power-one.substitution-check", "role": "prerequisite", "rationale": "三个候选都需回代确认。"}
+      ]
+    },
+    {
+      "wrong_question_id": "math-0038",
+      "knowledge_refs": [
+        {"node_id": "pz.math.power-one.admissibility", "role": "primary", "rationale": "老师答案与零指数边界存在冲突，必须先复核题目默认限制。"},
+        {"node_id": "pz.math.power-one.zero-exponent", "role": "secondary", "rationale": "x=-2 时指数为0且底数非0。"},
+        {"node_id": "pz.math.power-one.substitution-check", "role": "prerequisite", "rationale": "低置信记录仅保留审计映射，不进入课程证据。"}
+      ]
+    }
+  ],
+  "verified_exercises": [
+    {
+      "exercise_id": "pz.math.power-one.prerequisite-001",
+      "practice_role": "prerequisite",
+      "stem": "当 u 取什么值时，u^0 有意义且等于 1？",
+      "answer": "u≠0。",
+      "analysis": "零指数来自 u^m÷u^m=u^{m-m}=u^0，而除法要求 u^m≠0，所以必须有 u≠0。",
+      "question_type": "填空题",
+      "difficulty": 1,
+      "linked_node_ids": ["pz.math.power-one.zero-exponent", "pz.math.power-one.admissibility"],
+      "checks": {"answer_correct": true, "notation_integrity": true, "context_complete": true, "unique_from_source_mistakes": true, "node_alignment": true},
+      "verification_note": "定义完整，无图表依赖，用于检查零指数边界。"
+    },
+    {
+      "exercise_id": "pz.math.power-one.core-001",
+      "practice_role": "core",
+      "stem": "解方程：(x-4)^(x+1)=1。",
+      "answer": "x=-1，3，5。",
+      "analysis": "分三类：底数为1得x=5；底数为-1得x=3，此时指数4为偶整数；指数为0得x=-1，此时底数-5非0。三者回代均成立。",
+      "question_type": "解答题",
+      "difficulty": 2,
+      "linked_node_ids": ["pz.math.power-one.base-one", "pz.math.power-one.zero-exponent", "pz.math.power-one.negative-one-even", "pz.math.power-one.classification-workflow"],
+      "checks": {"answer_correct": true, "notation_integrity": true, "context_complete": true, "unique_from_source_mistakes": true, "node_alignment": true},
+      "verification_note": "三个分支各产生一个不同解，可完整检验分类流程。"
+    },
+    {
+      "exercise_id": "pz.math.power-one.transfer-001",
+      "practice_role": "transfer",
+      "stem": "解方程：((x-1)/(x+1))^(x-2)=1。",
+      "answer": "x=0或2。",
+      "analysis": "先有x≠-1。底数为1无解；底数为-1得x=0，指数-2为偶整数；指数为0得x=2，底数1/3非0。回代均成立。",
+      "question_type": "解答题",
+      "difficulty": 3,
+      "linked_node_ids": ["pz.math.power-one.negative-one-even", "pz.math.power-one.admissibility", "pz.math.power-one.classification-workflow", "pz.math.power-one.substitution-check"],
+      "checks": {"answer_correct": true, "notation_integrity": true, "context_complete": true, "unique_from_source_mistakes": true, "node_alignment": true},
+      "verification_note": "加入分式定义域和负指数，检验迁移、过滤与回代。"
+    }
+  ]
+}
