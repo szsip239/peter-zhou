@@ -115,7 +115,7 @@ def build_report(workflow: str | None = None) -> dict[str, object]:
                 SKILL_ROOT / "references" / "knowledge-graph" / "math-junior-high" / "manifest.json",
             ),
         ]
-    elif workflow == "paper_recognition":
+    elif workflow in {"paper_recognition", "paper_recognition_batch"}:
         selected_checks = [
             check_command("pdf-renderer", "pdftoppm"),
             check_python_module("pillow", "PIL"),
@@ -155,6 +155,7 @@ def main() -> int:
         "--workflow",
         choices=[
             "paper_recognition",
+            "paper_recognition_batch",
             "answer_grading",
             "agent_chat_review",
             "mistake_explanation",

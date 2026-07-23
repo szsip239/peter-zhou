@@ -38,6 +38,7 @@ WORKFLOW_TRANSITIONS = {
 }
 WORKFLOW_KINDS = {
     "paper_recognition",
+    "paper_recognition_batch",
     "answer_grading",
     "mistake_explanation",
     "knowledge_courseware",
@@ -99,7 +100,7 @@ def workflow_fingerprint(kind: str, inputs: dict[str, Any]) -> str:
         "prompt_version": WORKFLOW_PROMPT_VERSION,
         "model_identity": "agent-native-model",
     }
-    if kind == "paper_recognition":
+    if kind in {"paper_recognition", "paper_recognition_batch"}:
         normalized["fallback_model_identity"] = os.environ.get(
             "ARK_MODEL", "doubao-seed-2.0-pro"
         )
@@ -110,6 +111,14 @@ def workflow_fingerprint(kind: str, inputs: dict[str, Any]) -> str:
                 "path": str(path.resolve()),
                 "sha256": hash_path(path) if path.is_file() else "missing",
             }
+        elif key.endswith("_paths") and isinstance(value, list):
+            normalized[key] = [
+                {
+                    "path": str(Path(item).resolve()),
+                    "sha256": hash_path(Path(item)) if Path(item).is_file() else "missing",
+                }
+                for item in value
+            ]
         else:
             normalized[key] = value
     payload = json.dumps(normalized, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

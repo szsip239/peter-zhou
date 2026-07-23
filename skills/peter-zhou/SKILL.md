@@ -45,7 +45,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 
 - Dashboard statistics are computed live from canonical JSON. Never cache or hand-maintain a second dashboard store.
 - “待入库” counts `SourceDocument.status=new` from the latest prepared source queue; “待审核” counts `status=processed`. `failed` sources are shown separately as待重试.
-- Route “检查待入库试卷” to `recognition/`: run `scripts/runtime_config.py refresh --json`, then route “处理待入库试卷” through the returned manifest paths, native-vision recognition, and script-owned intake.
+- Route “检查待入库试卷” to `recognition/` and run `scripts/runtime_config.py refresh --json`. Route “处理待入库试卷” through one `paper_recognition_batch` with all returned manifest paths; follow its single current action until it returns the aggregate review/failure summary.
 - Keep the generated emoji and compact Markdown structure. Add a short personalized sentence only when it materially helps.
 - Every action has a stable `action_id`, `workflow_kind` when applicable, structured `execution`, and natural-language `prompt`. Prefer the controlled `argv` or named subskill operation so runtime paths and command assembly stay script-owned.
 - Markdown links are valid only for existing local HTML/PDF assets. Plain skills cannot provide portable click-to-run buttons, so do not pretend numbered actions are hyperlinks; they are concise chat commands.

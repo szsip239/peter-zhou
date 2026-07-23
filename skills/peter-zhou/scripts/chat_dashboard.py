@@ -128,12 +128,43 @@ def dashboard_links(data_dir: Path, overview: dict[str, Any]) -> list[dict[str, 
     return links
 
 
+def prepared_pending_manifests(
+    data_dir: Path, sources: list[dict[str, Any]]
+) -> list[Path]:
+    paths: list[Path] = []
+    pending = sorted(
+        (source for source in sources if source.get("status") == "new"),
+        key=lambda source: (
+            str(source.get("paper_date", "")),
+            str(source.get("file_name", "")),
+        ),
+    )
+    for source in pending:
+        paper_id = source.get("paper_id")
+        if not isinstance(paper_id, str) or not paper_id:
+            return []
+        path = data_dir / "source-manifests" / f"{paper_id}.json"
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return []
+        if (
+            not isinstance(manifest, dict)
+            or manifest.get("paper_id") != paper_id
+            or manifest.get("source_file_name") != source.get("file_name")
+        ):
+            return []
+        paths.append(path.resolve())
+    return paths
+
+
 def dashboard_actions(
     data_dir: Path,
     overview: dict[str, Any],
     pending_intake: int,
     pending_reviews: int,
     profile_exists: bool,
+    pending_manifest_paths: list[Path],
 ) -> list[dict[str, Any]]:
     resolved_data_dir = str(data_dir.resolve())
     workflow_script = "skills/peter-zhou/scripts/workflow.py"
@@ -208,7 +239,23 @@ def dashboard_actions(
         }
 
     actions: list[dict[str, Any]] = []
-    if pending_intake:
+    if pending_intake and len(pending_manifest_paths) == pending_intake:
+        manifest_argv = [
+            value
+            for path in pending_manifest_paths
+            for value in ("--source-manifest", str(path))
+        ]
+        actions.append(
+            workflow_action(
+                "process_pending_sources",
+                "📥",
+                "处理待入库试卷",
+                "处理当前待入库试卷",
+                "paper_recognition_batch",
+                manifest_argv,
+            )
+        )
+    elif pending_intake:
         actions.append(
             subskill_action(
                 "process_pending_sources",
@@ -344,6 +391,9 @@ def dashboard_actions(
 def build_dashboard(data_dir: Path, top_n: int) -> dict[str, Any]:
     overview = overview_report(data_dir, top_n)
     knowledge_modules = discover_knowledge_modules(data_dir)
+    pending_manifest_paths = prepared_pending_manifests(
+        data_dir, overview["recent_sources"]
+    )
     status_counts = Counter(
         str(item.get("status", "unknown")) for item in overview["recent_sources"]
     )
@@ -367,6 +417,7 @@ def build_dashboard(data_dir: Path, top_n: int) -> dict[str, Any]:
             pending_intake,
             pending_reviews,
             (data_dir / "learning-profile.json").is_file(),
+            pending_manifest_paths,
         ),
     }
 

@@ -58,15 +58,15 @@
 4. Sort pending documents by `paper_date`, then `file_name`.
 5. Render each PDF to ordered PNG page images and keep those intermediate page images for debugging/cache.
 6. Build a source manifest under `data/source-manifests/` that maps each PDF to its rendered page images or each standalone image to itself.
-7. Start `workflow.py start --kind paper_recognition --source-manifest <manifest>`.
-8. Hand one source manifest at a time to the running agent's native vision recognition path through the returned `next_action`.
+7. Start one `workflow.py start --kind paper_recognition_batch` command with every prepared manifest supplied as a repeated `--source-manifest <manifest>` argument. Use `paper_recognition` only for one explicit paper or diagnostics.
+8. Follow the batch's returned `next_action`. It exposes exactly one paper's manifest/images at a time and advances to the next paper after each resume; do not manually assemble a combined multi-paper vision prompt.
 9. If the agent determines from the visible title/layout and printed id that the source is a returned Peter Zhou correction paper, return `source_route_result.v1`; do not depend on the source file name. The workflow builds returned-scan extraction, uses printed page numbers rather than render order, normalizes only non-blank answers, stores `unanswered_item_reviews` for stem/diagram quality findings, and routes valid answers to grading.
 10. Native Agent vision remains primary. The workflow calls Doubao only after structural/technical native failure.
 11. The workflow selects one canonical result and ingests it; do not create duplicate native/fallback mistake sets.
 12. Have the model return a structured `RecognitionResult`; do not let the model directly edit durable JSON files.
-13. Present the workflow's derived review report after intake.
+13. Present the batch summary after intake and keep every child workflow's review-report ref available for user审核.
 14. Keep the intermediate recognition result under `data/recognition-runs/<paper_id>/recognition-result.json` for debugging.
-15. Mark failed source documents as `failed` with error details, continue processing remaining files, and report a batch summary. Successful returned-scan grading marks the source and manifest `processed` and the correction paper `answered`.
+15. Mark failed source documents as `failed` with error details, continue processing remaining files, and report completed/failed/needs-review child refs. Restarting the same batch resumes its unfinished child without repeating completed model calls; use `--refresh` only for an explicit rerun. Successful returned-scan grading marks the source and manifest `processed` and the correction paper `answered`.
 16. Immediately present the returned review report as the next skill step for user审核. Regenerate it with `intake_recognition.py review-report` when needed, apply user corrections with `intake_recognition.py apply-review`, and repair bad crop coordinates with `intake_recognition.py repair-crops`.
 
 ### Optional Windows SSH Source Contract

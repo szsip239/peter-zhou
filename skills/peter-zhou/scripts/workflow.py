@@ -18,7 +18,7 @@ from agent_chat_review import (
     select_original_question,
     write_transfer_prompt,
 )
-from intake_recognition import ingest_recognition_result
+from intake_recognition import ingest_recognition_result, mark_source_failed
 from json_store import atomic_write_bytes, atomic_write_json, atomic_write_text, load_store
 from mastery import mastery_score
 from mistake_repository import get_mistake
@@ -191,6 +191,199 @@ guess a correction-paper id when it is not visible.
             ),
         }
     )
+
+
+def batch_child_is_terminal(child: dict[str, Any]) -> bool:
+    return child["status"] in {"completed", "failed"} or (
+        child["status"] == "waiting_for_user_review"
+        and child.get("current_step") == "review"
+    )
+
+
+def batch_item(child: dict[str, Any], manifest_path: Path, *, reused: bool) -> dict[str, Any]:
+    manifest = load_manifest(manifest_path)
+    item = {
+        "paper_id": manifest["paper_id"],
+        "source_file_name": manifest["source_file_name"],
+        "child_workflow_id": child["workflow_id"],
+        "child_workflow_ref": (
+            f"workflows/{child['workflow_id']}/run.json"
+        ),
+        "outcome": "failed" if child["status"] == "failed" else "completed",
+        "needs_review": (
+            child["status"] == "waiting_for_user_review"
+            and child.get("current_step") == "review"
+        ),
+        "reused": reused,
+    }
+    action = child.get("next_action")
+    if isinstance(action, dict) and isinstance(action.get("review_report_ref"), str):
+        item["review_report_ref"] = action["review_report_ref"]
+    if child.get("error"):
+        item["error"] = child["error"]
+    return item
+
+
+def update_batch_summary(run: dict[str, Any]) -> None:
+    items = run["inputs"]["batch_items"]
+    run["result_summary"] = {
+        "schema_version": "paper_recognition_batch_summary.v1",
+        "total_count": len(run["inputs"]["source_manifest_paths"]),
+        "completed_count": sum(item["outcome"] == "completed" for item in items),
+        "failed_count": sum(item["outcome"] == "failed" for item in items),
+        "needs_review_count": sum(bool(item["needs_review"]) for item in items),
+        "skipped_reused_count": sum(bool(item["reused"]) for item in items),
+        "items": items,
+    }
+
+
+def mirror_batch_child_action(
+    data_dir: Path,
+    run: dict[str, Any],
+    child: dict[str, Any],
+) -> None:
+    child_action = child.get("next_action")
+    if not isinstance(child_action, dict):
+        raise ValidationError("active recognition child is missing next_action")
+    action = dict(child_action)
+    action["resume_command"] = (
+        f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
+        f"--workflow-id {run['workflow_id']} --agent-output <agent-output.json> --json"
+    )
+    run.update(
+        {
+            "status": child["status"],
+            "current_step": child.get("current_step"),
+            "next_action": action,
+            "error": None,
+        }
+    )
+
+
+def advance_recognition_batch(data_dir: Path, run: dict[str, Any], now: str) -> None:
+    manifest_paths = run["inputs"]["source_manifest_paths"]
+    index = int(run["inputs"].get("current_manifest_index", 0))
+    while index < len(manifest_paths):
+        manifest_path = Path(manifest_paths[index])
+        child_inputs = {"source_manifest_path": str(manifest_path)}
+        child, reused = new_run(
+            data_dir,
+            "paper_recognition",
+            child_inputs,
+            now,
+            bool(run["inputs"].get("refresh_children")),
+        )
+        if not reused:
+            recognition_start(data_dir, child)
+            record_cache_event(
+                child,
+                cache="workflow_fingerprint",
+                outcome="miss",
+                at=now,
+            )
+            save_workflow(data_dir, child)
+        run["inputs"]["current_manifest_index"] = index
+        run["inputs"]["current_child_workflow_id"] = child["workflow_id"]
+        run["inputs"]["current_child_reused"] = reused
+        if batch_child_is_terminal(child):
+            run["inputs"]["batch_items"].append(
+                batch_item(child, manifest_path, reused=reused)
+            )
+            index += 1
+            run["inputs"]["current_manifest_index"] = index
+            continue
+        mirror_batch_child_action(data_dir, run, child)
+        update_batch_summary(run)
+        run["updated_at"] = now
+        return
+
+    update_batch_summary(run)
+    run.update(
+        {
+            "status": "completed",
+            "completed_steps": ["prepare", "recognize_all", "aggregate"],
+            "current_step": None,
+            "next_action": None,
+            "artifacts": [
+                {
+                    "kind": "paper_recognition_workflow",
+                    "workflow_id": item["child_workflow_id"],
+                    "ref": item["child_workflow_ref"],
+                }
+                for item in run["inputs"]["batch_items"]
+            ],
+            "error": None,
+            "updated_at": now,
+        }
+    )
+
+
+def recognition_batch_start(
+    data_dir: Path,
+    run: dict[str, Any],
+    now: str,
+    *,
+    refresh_children: bool,
+) -> None:
+    run["inputs"]["current_manifest_index"] = 0
+    run["inputs"]["current_child_workflow_id"] = None
+    run["inputs"]["current_child_reused"] = False
+    run["inputs"]["batch_items"] = []
+    run["inputs"]["refresh_children"] = refresh_children
+    run["completed_steps"] = ["prepare"]
+    advance_recognition_batch(data_dir, run, now)
+
+
+def resume_recognition_child(
+    data_dir: Path,
+    child: dict[str, Any],
+    agent_output: Path,
+    now: str,
+) -> None:
+    if child["current_step"] in {"native_vision", "source_route_review"}:
+        resume_recognition(data_dir, child, agent_output, now)
+    elif child["current_step"] == "returned_scan_extraction":
+        resume_returned_scan(data_dir, child, agent_output, now)
+    elif child["current_step"] == "returned_scan_review":
+        start_returned_scan_grading(data_dir, child, agent_output, now)
+    elif child["current_step"] == "returned_scan_grading":
+        resume_returned_scan_grading(data_dir, child, agent_output, now)
+    else:
+        raise ValidationError(
+            f"unsupported recognition step: {child['current_step']}"
+        )
+
+
+def resume_recognition_batch(
+    data_dir: Path,
+    run: dict[str, Any],
+    agent_output: Path,
+    now: str,
+) -> None:
+    child_id = run["inputs"].get("current_child_workflow_id")
+    if not isinstance(child_id, str):
+        raise ValidationError("recognition batch is missing current child workflow")
+    child = load_workflow(data_dir, child_id)
+    if child["status"] == "waiting_for_agent":
+        record_agent_task_resumed(child, now)
+    resume_recognition_child(data_dir, child, agent_output, now)
+    save_workflow(data_dir, child)
+    if not batch_child_is_terminal(child):
+        mirror_batch_child_action(data_dir, run, child)
+        run["updated_at"] = now
+        return
+
+    manifest_paths = run["inputs"]["source_manifest_paths"]
+    index = int(run["inputs"]["current_manifest_index"])
+    run["inputs"]["batch_items"].append(
+        batch_item(
+            child,
+            Path(manifest_paths[index]),
+            reused=bool(run["inputs"].get("current_child_reused")),
+        )
+    )
+    run["inputs"]["current_manifest_index"] = index + 1
+    advance_recognition_batch(data_dir, run, now)
 
 
 def answer_grading_start(data_dir: Path, run: dict[str, Any]) -> None:
@@ -521,9 +714,19 @@ def resume_correction_paper(
 def start_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     inputs: dict[str, Any]
     if args.kind == "paper_recognition":
-        if args.source_manifest is None:
+        if len(args.source_manifest) != 1:
             raise ValidationError("paper_recognition requires --source-manifest")
-        inputs = {"source_manifest_path": str(args.source_manifest.resolve())}
+        inputs = {"source_manifest_path": str(args.source_manifest[0].resolve())}
+    elif args.kind == "paper_recognition_batch":
+        if not args.source_manifest:
+            raise ValidationError(
+                "paper_recognition_batch requires one or more --source-manifest"
+            )
+        inputs = {
+            "source_manifest_paths": [
+                str(path.resolve()) for path in args.source_manifest
+            ]
+        }
     elif args.kind == "answer_grading":
         if args.submission_file is None:
             raise ValidationError("answer_grading requires --submission-file")
@@ -572,6 +775,13 @@ def start_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
         return run, True
     if args.kind == "paper_recognition":
         recognition_start(args.data_dir, run)
+    elif args.kind == "paper_recognition_batch":
+        recognition_batch_start(
+            args.data_dir,
+            run,
+            args.now,
+            refresh_children=bool(args.refresh),
+        )
     elif args.kind == "answer_grading":
         answer_grading_start(args.data_dir, run)
     elif args.kind == "agent_chat_review":
@@ -692,6 +902,12 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
                 duration_ms=int((time.perf_counter() - fallback_started) * 1000),
                 outcome="failed",
                 at=now,
+            )
+            mark_source_failed(
+                data_dir,
+                manifest["source_file_name"],
+                now,
+                str(fallback_error),
             )
             run.update(
                 {
@@ -1237,6 +1453,13 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
             resume_returned_scan_grading(args.data_dir, run, args.agent_output, args.now)
         else:
             raise ValidationError(f"unsupported recognition step: {run['current_step']}")
+    elif run["workflow_kind"] == "paper_recognition_batch":
+        resume_recognition_batch(
+            args.data_dir,
+            run,
+            args.agent_output,
+            args.now,
+        )
     elif run["workflow_kind"] == "answer_grading":
         resume_answer_grading(args.data_dir, run, args.agent_output, args.now)
     elif run["workflow_kind"] == "mistake_explanation":
@@ -1679,7 +1902,7 @@ def build_parser() -> argparse.ArgumentParser:
     start = subparsers.add_parser("start")
     start.add_argument("--data-dir", required=True, type=Path)
     start.add_argument("--kind", required=True)
-    start.add_argument("--source-manifest", type=Path)
+    start.add_argument("--source-manifest", action="append", default=[], type=Path)
     start.add_argument("--submission-file", type=Path)
     start.add_argument("--wrong-question-id", action="append", default=[])
     start.add_argument("--subject")

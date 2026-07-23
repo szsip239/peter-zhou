@@ -247,6 +247,7 @@ python3 skills/peter-zhou/scripts/workflow.py metrics \
 支持的 `workflow-kind`：
 
 - `paper_recognition`
+- `paper_recognition_batch`
 - `answer_grading`
 - `mistake_explanation`
 - `knowledge_courseware`
@@ -254,6 +255,19 @@ python3 skills/peter-zhou/scripts/workflow.py metrics \
 - `agent_chat_review`
 
 每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。
+
+多份待入库试卷使用一个批量父工作流，manifest 作为重复参数传入：
+
+```bash
+python3 skills/peter-zhou/scripts/workflow.py start \
+  --data-dir data \
+  --kind paper_recognition_batch \
+  --source-manifest data/source-manifests/paper-0001.json \
+  --source-manifest data/source-manifests/paper-0002.json \
+  --json
+```
+
+批次每次只给 Agent 一份试卷的提示词和图像。每次 `resume` 后脚本自动推进，单卷失败不会阻塞后续试卷；相同批次会复用已完成和中断中的子工作流，只有显式 `--refresh` 才重新识别。
 
 `metrics` 按工作流类型汇总脚本耗时、Agent 任务与等待、提示词/图片字节数、外部 fallback 和缓存命中。指标使用固定字段与枚举，只记录运行数据，不保存题干、答案、学生文本或文件路径。订正出题和答题批改的 Agent 任务包由脚本生成最小投影并去重，同一份耐久记录不会被反复塞入提示词。
 

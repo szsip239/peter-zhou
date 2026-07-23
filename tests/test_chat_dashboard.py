@@ -162,6 +162,47 @@ class ChatDashboardTests(unittest.TestCase):
                 ],
             )
 
+    def test_pending_prepared_sources_use_one_batch_workflow_action(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = self.prepare_data(Path(temp_dir))
+            manifest_dir = data_dir / "source-manifests"
+            manifest_dir.mkdir()
+            manifest_path = manifest_dir / "20260712-pending.json"
+            manifest_path.write_text(
+                json.dumps(
+                    {
+                        "paper_id": "20260712-pending",
+                        "source_file_name": "IMG_20260712_pending.pdf",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            dashboard = json.loads(self.run_dashboard(data_dir, "--json").stdout)
+            action = next(
+                item
+                for item in dashboard["actions"]
+                if item["action_id"] == "process_pending_sources"
+            )
+
+            self.assertEqual(action["workflow_kind"], "paper_recognition_batch")
+            self.assertEqual(action["execution"]["kind"], "workflow")
+            self.assertEqual(
+                action["execution"]["argv"],
+                [
+                    "python3",
+                    "skills/peter-zhou/scripts/workflow.py",
+                    "start",
+                    "--data-dir",
+                    str(data_dir.resolve()),
+                    "--kind",
+                    "paper_recognition_batch",
+                    "--source-manifest",
+                    str(manifest_path.resolve()),
+                    "--json",
+                ],
+            )
+
     def test_dashboard_marks_questions_reopened_by_latest_wrong_redo(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = self.prepare_data(Path(temp_dir))
