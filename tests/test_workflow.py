@@ -506,6 +506,166 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(list_payload["workflow_kind"], "workflow_list")
             self.assertEqual(list_payload["runs"][0]["workflow_id"], workflow_id)
 
+    def test_metrics_report_records_agent_task_sizes_without_student_content(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest["preparation_metrics"] = {
+                "rendered_pages_cache_hit": False,
+                "pdf_render_ms": 321,
+            }
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+            page_path = Path(manifest["pages"][0]["image_path"])
+            page_path.write_bytes(PNG_1X1)
+
+            started = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition",
+                "--source-manifest",
+                str(manifest_path),
+                "--now",
+                "2026-07-16T08:00:00+08:00",
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            workflow_id = json.loads(started.stdout)["workflow_id"]
+
+            repeated = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition",
+                "--source-manifest",
+                str(manifest_path),
+                "--now",
+                "2026-07-16T08:05:00+08:00",
+            )
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertTrue(json.loads(repeated.stdout)["reused"])
+
+            resumed = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                workflow_id,
+                "--agent-output",
+                str(RECOGNITION_FIXTURE),
+                "--now",
+                "2026-07-16T08:10:00+08:00",
+            )
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+
+            metrics_result = self.run_workflow(
+                "metrics",
+                "--data-dir",
+                str(data_dir),
+            )
+            self.assertEqual(metrics_result.returncode, 0, metrics_result.stderr)
+            metrics = json.loads(metrics_result.stdout)
+            self.assertEqual(metrics["schema_version"], "workflow_metrics_report.v1")
+            recognition = metrics["workflow_kinds"]["paper_recognition"]
+            self.assertEqual(recognition["run_count"], 1)
+            self.assertEqual(recognition["script_call_count"], 3)
+            self.assertEqual(recognition["agent_task_count"], 1)
+            self.assertEqual(recognition["agent_task_types"], {"native_vision": 1})
+            self.assertEqual(recognition["agent_wait_ms"], 600000)
+            self.assertGreater(recognition["prompt_bytes"], 0)
+            self.assertEqual(recognition["image_count"], 1)
+            self.assertEqual(recognition["image_bytes"], len(PNG_1X1))
+            self.assertEqual(recognition["user_wait_count"], 1)
+            self.assertEqual(recognition["cache_hits"], 1)
+            self.assertEqual(recognition["cache_misses"], 2)
+            self.assertEqual(recognition["external_call_count"], 1)
+            self.assertEqual(recognition["external_duration_ms"], 321)
+            self.assertEqual(
+                recognition["external_adapters"]["pdftoppm"],
+                {"call_count": 1, "duration_ms": 321, "failure_count": 0},
+            )
+            native_vision = recognition["steps"]["native_vision"]
+            self.assertEqual(native_vision["agent_task_count"], 1)
+            self.assertEqual(native_vision["agent_wait_ms"], 600000)
+            self.assertEqual(native_vision["image_count"], 1)
+            self.assertEqual(native_vision["image_bytes"], len(PNG_1X1))
+            review = recognition["steps"]["review"]
+            self.assertEqual(review["user_wait_count"], 1)
+            serialized = json.dumps(metrics, ensure_ascii=False)
+            self.assertNotIn("original_question", serialized)
+            self.assertNotIn("student_answer", serialized)
+            self.assertNotIn("instructions_ref", serialized)
+
+    def test_status_rejects_metrics_with_student_content_fields(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            started = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition",
+                "--source-manifest",
+                str(manifest_path),
+                "--now",
+                "2026-07-16T08:00:00+08:00",
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            workflow_id = json.loads(started.stdout)["workflow_id"]
+            run_path = data_dir / "workflows" / workflow_id / "run.json"
+            run = json.loads(run_path.read_text(encoding="utf-8"))
+            run["performance_metrics"]["student_answer"] = "不应进入运行指标"
+            run_path.write_text(json.dumps(run, ensure_ascii=False), encoding="utf-8")
+
+            status = self.run_workflow(
+                "status",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                workflow_id,
+            )
+            self.assertEqual(status.returncode, 1)
+            payload = json.loads(status.stdout)
+            self.assertEqual(payload["error"]["code"], "validation_error")
+            self.assertNotIn("不应进入运行指标", status.stdout)
+
+    def test_status_rejects_student_content_hidden_in_metric_values(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            started = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition",
+                "--source-manifest",
+                str(manifest_path),
+                "--now",
+                "2026-07-16T08:00:00+08:00",
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            workflow_id = json.loads(started.stdout)["workflow_id"]
+            run_path = data_dir / "workflows" / workflow_id / "run.json"
+            run = json.loads(run_path.read_text(encoding="utf-8"))
+            run["performance_metrics"]["script_calls"][0][
+                "operation"
+            ] = "student_answer=不应进入指标值"
+            run_path.write_text(json.dumps(run, ensure_ascii=False), encoding="utf-8")
+
+            status = self.run_workflow(
+                "status",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                workflow_id,
+            )
+            self.assertEqual(status.returncode, 1)
+            self.assertNotIn("不应进入指标值", status.stdout)
+
     def prepare_chat_review_data(self, root: Path) -> Path:
         data_dir = root / "data"
         bank = data_dir / "mistake-bank"
@@ -675,6 +835,13 @@ class WorkflowTests(unittest.TestCase):
             bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
             selected = next(item for item in bank if item["wrong_question_id"] == "math-0002")
             self.assertEqual(selected["correction"]["original_correct_count"], 1)
+            metrics = json.loads(
+                self.run_workflow("metrics", "--data-dir", str(data_dir)).stdout
+            )
+            self.assertEqual(
+                metrics["workflow_kinds"]["agent_chat_review"]["user_wait_count"],
+                2,
+            )
 
     def test_agent_chat_review_prioritizes_latest_failed_original_redo(self):
         with tempfile.TemporaryDirectory() as temp_dir:

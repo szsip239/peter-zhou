@@ -236,6 +236,10 @@ python3 skills/peter-zhou/scripts/workflow.py resume \
   --workflow-id <workflow-id> \
   --agent-output <structured-output.json> \
   --json
+
+python3 skills/peter-zhou/scripts/workflow.py metrics \
+  --data-dir data \
+  --json
 ```
 
 支持的 `workflow-kind`：
@@ -248,6 +252,8 @@ python3 skills/peter-zhou/scripts/workflow.py resume \
 - `agent_chat_review`
 
 每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。
+
+`metrics` 按工作流类型汇总脚本耗时、Agent 任务与等待、提示词/图片字节数、外部 fallback 和缓存命中。指标使用固定字段与枚举，只记录运行数据，不保存题干、答案、学生文本或文件路径。订正出题和答题批改的 Agent 任务包由脚本生成最小投影并去重，同一份耐久记录不会被反复塞入提示词。
 
 ## 数据与安全边界
 
@@ -310,6 +316,7 @@ python3 -m unittest discover -s tests
 python3 skills/peter-zhou/scripts/data_doctor.py audit --data-dir data --json
 python3 skills/peter-zhou/scripts/data_doctor.py storage --data-dir data --json
 python3 skills/peter-zhou/scripts/data_doctor.py prune-cache --data-dir data --dry-run --json
+python3 skills/peter-zhou/scripts/workflow.py metrics --data-dir data --json
 ```
 
 只有 `rendered-pages/` 与 `recognition-runs/` 被视为可重建缓存。错题库、截图、安全配图、课程、讲解、订正卷和答题提交不会被缓存清理命令删除。

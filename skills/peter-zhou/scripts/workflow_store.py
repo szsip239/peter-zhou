@@ -12,6 +12,7 @@ from typing import Any
 
 from json_store import atomic_write_json
 from validate_record import ValidationError
+from workflow_metrics import validate_workflow_metrics
 
 
 WORKFLOW_RUN_SCHEMA = "workflow_run.v1"
@@ -78,6 +79,8 @@ def validate_workflow_run(run: Any) -> dict[str, Any]:
         raise ValidationError("warnings must be a list")
     if not isinstance(run.get("inputs"), dict):
         raise ValidationError("inputs must be an object")
+    if "performance_metrics" in run:
+        validate_workflow_metrics(run["performance_metrics"])
     return run
 
 

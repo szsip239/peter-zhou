@@ -34,7 +34,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 2. Let the user回复编号 or directly state an operation from the dashboard. Interpret the current dashboard's numbered item, then route to its natural-language `prompt` and focused subskill. “今日 10 分钟复习” starts `scripts/workflow.py start --kind agent_chat_review`; show only `next_action.question`, then resume with the student's natural-language answer.
 3. When the user already asks for a specific operation such as “生成数学订正卷” or “打印这份试卷”, skip the dashboard and直接路由 to that subskill.
 4. Read that subskill's `SKILL.md` and load only the schemas, prompts, scripts, or templates needed for the request.
-5. Use `scripts/workflow.py start/status/resume/list` for normal recognition, grading, explanation, knowledge-courseware, correction-paper, and Agent-chat paths. Read only the returned `next_action`; compatibility CLIs are for diagnosis or repair.
+5. Use `scripts/workflow.py start/status/resume/list` for normal recognition, grading, explanation, knowledge-courseware, correction-paper, and Agent-chat paths. Read only the returned `next_action`; compatibility CLIs are for diagnosis or repair. Use the read-only `metrics` command only for performance diagnosis.
 6. Run `scripts/doctor.py --workflow <kind> --json` before a workflow when checking local capabilities; it is read-only and must not auto-install dependencies.
 7. Run `scripts/smoke_test.py --json` after installation to verify the deterministic local workflow without real student data or model calls.
 8. Use `scripts/data_doctor.py audit|storage|prune-cache` for read-only diagnostics. Cache pruning is dry-run unless `--apply` is explicit.

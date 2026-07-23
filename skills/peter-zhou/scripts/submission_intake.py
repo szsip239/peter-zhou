@@ -159,14 +159,25 @@ def load_knowledge_practice_context(
 def context_for_item(data_dir: Path, item: dict[str, Any]) -> dict[str, Any]:
     target_kind = item["target_kind"]
     if target_kind == "original_wrong_question":
+        record = load_wrong_question(data_dir, item["wrong_question_id"])
         return {
             "target_kind": target_kind,
-            "wrong_question": load_wrong_question(data_dir, item["wrong_question_id"]),
+            "wrong_question_id": record["wrong_question_id"],
+            "subject": record["subject"],
+            "context_text": record.get("context_text", ""),
+            "original_question": record.get("original_question", ""),
+            "correct_answer": record.get("correct_answer", ""),
+            "solution_outline": record.get("solution_outline", ""),
         }
     if target_kind == "stored_practice_question":
+        record = load_practice_question(data_dir, item["practice_question_id"])
         return {
             "target_kind": target_kind,
-            "practice_question": load_practice_question(data_dir, item["practice_question_id"]),
+            "practice_question_id": record["practice_question_id"],
+            "subject": record["subject"],
+            "question": record.get("question", ""),
+            "expected_answer": record.get("expected_answer", ""),
+            "solution_notes": record.get("solution_notes", ""),
         }
 
     linked_wrong_questions = [
@@ -177,7 +188,9 @@ def context_for_item(data_dir: Path, item: dict[str, Any]) -> dict[str, Any]:
         "target_kind": target_kind,
         "question_snapshot": item["question_snapshot"],
         "grading_ref": item["grading_ref"],
-        "linked_wrong_questions": linked_wrong_questions,
+        "linked_wrong_question_ids": [
+            record["wrong_question_id"] for record in linked_wrong_questions
+        ],
     }
     if target_kind == "inline_knowledge_practice":
         inline_context["knowledge_practice_context"] = load_knowledge_practice_context(
@@ -192,6 +205,39 @@ def context_for_item(data_dir: Path, item: dict[str, Any]) -> dict[str, Any]:
             data_dir, item["grading_ref"]
         )
     return inline_context
+
+
+def grading_target_key(item: dict[str, Any]) -> str:
+    target_kind = item["target_kind"]
+    if target_kind == "original_wrong_question":
+        return f"{target_kind}:{item['wrong_question_id']}"
+    if target_kind == "stored_practice_question":
+        return f"{target_kind}:{item['practice_question_id']}"
+    grading_ref = item["grading_ref"]
+    identity = (
+        grading_ref.get("task_id")
+        or grading_ref.get("inline_practice_key")
+        or grading_ref.get("source_exercise_ref")
+        or item["submission_item_id"]
+    )
+    owner = (
+        grading_ref.get("workflow_id")
+        or grading_ref.get("module_id")
+        or grading_ref.get("explanation_id")
+        or grading_ref.get("artifact_kind")
+    )
+    return f"{target_kind}:{owner}:{identity}"
+
+
+def grading_submission_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "submission_item_id": item["submission_item_id"],
+        "target_kind": item["target_kind"],
+        "subject": item["subject"],
+        "answer_format": item["answer_format"],
+        "student_answer": item["student_answer"],
+        "grading_target_key": grading_target_key(item),
+    }
 
 
 def load_agent_chat_practice_context(
@@ -224,30 +270,27 @@ def load_agent_chat_practice_context(
 
 def build_grading_prompt(data_dir: Path, submission_id: str, output: Path) -> dict[str, Any]:
     bundle = load_submission(data_dir, submission_id, "inbox")
-    item_contexts = [
-        {
-            "submission_item_id": item["submission_item_id"],
-            "student_answer": item["student_answer"],
-            "context": context_for_item(data_dir, item),
-        }
-        for item in bundle["items"]
-    ]
+    submitted_items = [grading_submission_item(item) for item in bundle["items"]]
+    grading_targets: dict[str, dict[str, Any]] = {}
+    for item in bundle["items"]:
+        target_key = grading_target_key(item)
+        grading_targets.setdefault(target_key, context_for_item(data_dir, item))
     prompt = f"""# Peter Zhou Answer Submission Grading Prompt
 
 Grade this submitted answer bundle. Use the provided canonical records and inline grading references. Do not update durable JSON directly.
 
 submission_id: {submission_id}
 
-Submitted AnswerSubmissionBundle:
+Submitted items:
 
 ```json
-{json.dumps(bundle, ensure_ascii=False, indent=2)}
+{json.dumps(submitted_items, ensure_ascii=False, indent=2)}
 ```
 
-Referenced grading context:
+Canonical grading targets:
 
 ```json
-{json.dumps(item_contexts, ensure_ascii=False, indent=2)}
+{json.dumps(grading_targets, ensure_ascii=False, indent=2)}
 ```
 
 Return only structured JSON with this shape:

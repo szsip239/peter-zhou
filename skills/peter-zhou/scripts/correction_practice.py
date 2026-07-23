@@ -236,6 +236,41 @@ def require_repeat_transfer_coverage(
         )
 
 
+def practice_generation_record(record: dict[str, Any]) -> dict[str, Any]:
+    visual_context = []
+    for asset in record.get("student_facing_assets") or []:
+        if not isinstance(asset, dict):
+            continue
+        visual_context.append(
+            {
+                "asset_type": asset.get("asset_type", ""),
+                "title": asset.get("title", ""),
+                "content": asset.get("content", ""),
+            }
+        )
+    return {
+        "wrong_question_id": record["wrong_question_id"],
+        "subject": record["subject"],
+        "question_kind": record.get("question_kind", "text"),
+        "context_text": record.get("context_text", ""),
+        "original_question": record.get("original_question", ""),
+        "student_answer": record.get("student_answer", ""),
+        "correct_answer": record.get("correct_answer", ""),
+        "solution_outline": record.get("solution_outline", ""),
+        "simple_mistake_analysis": record.get("simple_mistake_analysis", ""),
+        "knowledge_tags": [
+            {
+                "tag": tag.get("tag", ""),
+                "subject": tag.get("subject", record["subject"]),
+            }
+            for tag in record.get("knowledge_tags") or []
+            if isinstance(tag, dict)
+        ],
+        "visual_context": visual_context,
+        "needs_repeat_correction": needs_repeat_correction(record),
+    }
+
+
 def write_practice_candidate_prompt(
     output: Path,
     selected: list[dict[str, Any]],
@@ -245,6 +280,7 @@ def write_practice_candidate_prompt(
         for record in selected
         if needs_repeat_correction(record)
     ]
+    generation_records = [practice_generation_record(record) for record in selected]
     prompt = f"""# Peter Zhou Correction Practice Candidate
 
 请根据脚本选出的错题生成订正卷中的举一反三题。只返回结构化 JSON，不直接修改任何数据文件。
@@ -252,7 +288,7 @@ def write_practice_candidate_prompt(
 选中错题：
 
 ```json
-{json.dumps(selected, ensure_ascii=False, indent=2)}
+{json.dumps(generation_records, ensure_ascii=False, indent=2)}
 ```
 
 必须再次订正并补充举一反三题的错题编号：

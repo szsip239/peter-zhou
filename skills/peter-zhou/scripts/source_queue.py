@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -120,7 +121,11 @@ def stitch_document_image(page_paths: list[Path], output_path: Path) -> None:
         image.close()
 
 
-def render_pdf_pages(source_path: Path, data_dir: Path, paper_id: str) -> tuple[list[dict[str, Any]], Path]:
+def render_pdf_pages(
+    source_path: Path,
+    data_dir: Path,
+    paper_id: str,
+) -> tuple[list[dict[str, Any]], Path, dict[str, Any]]:
     output_dir = data_dir / "rendered-pages" / paper_id
     output_dir.mkdir(parents=True, exist_ok=True)
     document_image_path = output_dir / DOCUMENT_IMAGE_NAME
@@ -135,19 +140,25 @@ def render_pdf_pages(source_path: Path, data_dir: Path, paper_id: str) -> tuple[
                     "image_ref": relative_ref(page_path, data_dir),
                 }
             )
-        return pages, document_image_path
+        return (
+            pages,
+            document_image_path,
+            {"rendered_pages_cache_hit": True, "pdf_render_ms": 0},
+        )
 
     for stale in output_dir.glob("page*.png"):
         stale.unlink()
     document_image_path.unlink(missing_ok=True)
 
     output_prefix = output_dir / "page"
+    render_started = time.perf_counter()
     result = subprocess.run(
         ["pdftoppm", "-png", str(source_path), str(output_prefix)],
         capture_output=True,
         text=True,
         check=False,
     )
+    render_ms = int((time.perf_counter() - render_started) * 1000)
     if result.returncode != 0:
         raise ValidationError(f"failed to render PDF {source_path.name}: {result.stderr.strip()}")
 
@@ -170,13 +181,19 @@ def render_pdf_pages(source_path: Path, data_dir: Path, paper_id: str) -> tuple[
             }
         )
     stitch_document_image(page_paths, document_image_path)
-    return pages, document_image_path
+    return (
+        pages,
+        document_image_path,
+        {"rendered_pages_cache_hit": False, "pdf_render_ms": max(0, render_ms)},
+    )
 
 
 def build_source_manifest(source_path: Path, data_dir: Path, record: dict[str, Any]) -> dict[str, Any]:
     source_type = "pdf" if source_path.suffix.lower() == ".pdf" else "image"
     if source_type == "pdf":
-        pages, document_image_path = render_pdf_pages(source_path, data_dir, record["paper_id"])
+        pages, document_image_path, preparation_metrics = render_pdf_pages(
+            source_path, data_dir, record["paper_id"]
+        )
         document_image_ref = relative_ref(document_image_path, data_dir)
     else:
         document_image_path = source_path
@@ -204,6 +221,8 @@ def build_source_manifest(source_path: Path, data_dir: Path, record: dict[str, A
         "pages": pages,
         "manifest_path": str(manifest_path),
     }
+    if source_type == "pdf":
+        manifest["preparation_metrics"] = preparation_metrics
     atomic_write_json(manifest_path, manifest)
     return manifest
 

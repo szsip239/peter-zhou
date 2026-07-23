@@ -256,6 +256,57 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             self.assertIn("x = -3, 1, 2", prompt)
             self.assertIn("Do not update durable JSON directly", prompt)
 
+    def test_build_grading_prompt_projects_minimal_nonduplicated_context(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bank_path = data_dir / "mistake-bank" / "math.json"
+            records = json.loads(bank_path.read_text(encoding="utf-8"))
+            records[0]["student_answer"] = "历史错答不应进入新批改"
+            records[0]["crop_image_ref"] = "mistake-crops/private-source.png"
+            bank_path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+            bundle = self.valid_bundle()
+            bundle["items"] = [
+                {
+                    "submission_item_id": f"item-{index + 1:04d}",
+                    "target_kind": "original_wrong_question",
+                    "subject": "math",
+                    "wrong_question_id": "math-0001",
+                    "answer_format": "text",
+                    "student_answer": f"本次答案-{index + 1}",
+                    "answered_at": "2026-06-30T21:11:20+08:00",
+                }
+                for index in range(20)
+            ]
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            output_path = root / "grading-prompt.md"
+
+            result = self.run_build_grading_prompt(
+                data_dir, bundle["submission_id"], output_path
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            prompt = output_path.read_text(encoding="utf-8")
+            legacy_payload_bytes = len(
+                json.dumps(bundle, ensure_ascii=False, indent=2).encode("utf-8")
+            ) + 20 * len(
+                json.dumps(records[0], ensure_ascii=False, indent=2).encode("utf-8")
+            )
+            self.assertLess(len(prompt.encode("utf-8")), legacy_payload_bytes * 0.5)
+            self.assertEqual(prompt.count("本次答案-1\""), 1)
+            self.assertIn("original_question", prompt)
+            self.assertIn("correct_answer", prompt)
+            self.assertIn("solution_outline", prompt)
+            self.assertNotIn("历史错答不应进入新批改", prompt)
+            self.assertNotIn("mistake-crops/private-source.png", prompt)
+            self.assertNotIn('"correction"', prompt)
+            self.assertNotIn("original_attempts", prompt)
+
     def test_apply_grading_updates_original_and_inline_practice_counters(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

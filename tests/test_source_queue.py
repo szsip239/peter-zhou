@@ -176,6 +176,28 @@ class SourceQueueTests(unittest.TestCase):
             for manifest in summary["manifests"]:
                 self.assertTrue(Path(manifest["manifest_path"]).exists())
 
+    def test_pdf_manifest_reports_render_duration_and_cache_reuse(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_dir = root / "source"
+            data_dir = root / "data"
+            source_dir.mkdir()
+            write_minimal_pdf(source_dir / "IMG_20260620_101010.pdf")
+
+            first = self.run_prepare(source_dir, data_dir)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            first_manifest = json.loads(first.stdout)["manifests"][0]
+            first_metrics = first_manifest["preparation_metrics"]
+            self.assertFalse(first_metrics["rendered_pages_cache_hit"])
+            self.assertGreaterEqual(first_metrics["pdf_render_ms"], 0)
+
+            second = self.run_prepare(source_dir, data_dir)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            second_manifest = json.loads(second.stdout)["manifests"][0]
+            second_metrics = second_manifest["preparation_metrics"]
+            self.assertTrue(second_metrics["rendered_pages_cache_hit"])
+            self.assertEqual(second_metrics["pdf_render_ms"], 0)
+
     def test_prepare_continues_after_per_file_failure(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

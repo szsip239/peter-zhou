@@ -80,6 +80,52 @@ class CorrectionPracticeTests(unittest.TestCase):
         self.assertIn("\nC. The report only", long)
         self.assertIn("\nD. The report explains", long)
 
+    def test_practice_candidate_prompt_projects_only_generation_evidence(self):
+        module = self.load_module()
+        record = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+        record["student_answer"] = "学生本次错答"
+        record["simple_mistake_analysis"] = "漏掉一种分类情况"
+        record["crop_image_ref"] = "mistake-crops/private-source.png"
+        record["student_facing_assets"] = [
+            {
+                "asset_type": "geometry",
+                "title": "不应进入出题提示词",
+                "asset_ref": "student-assets/private.png",
+            }
+        ]
+        record["original_attempts"] = [
+            {
+                "attempt_id": f"attempt-{index:04d}",
+                "student_answer": f"历史作答-{index}",
+                "grading_notes": "历史批改详情不用于生成新题",
+            }
+            for index in range(40)
+        ]
+        selected = []
+        for index in range(20):
+            item = json.loads(json.dumps(record))
+            item["wrong_question_id"] = f"math-{index + 1:04d}"
+            selected.append(item)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "practice-prompt.md"
+            module.write_practice_candidate_prompt(output, selected)
+            prompt = output.read_text(encoding="utf-8")
+
+        full_records_bytes = len(
+            json.dumps(selected, ensure_ascii=False, indent=2).encode("utf-8")
+        )
+        self.assertLess(len(prompt.encode("utf-8")), full_records_bytes * 0.5)
+        self.assertIn("学生本次错答", prompt)
+        self.assertIn("漏掉一种分类情况", prompt)
+        self.assertIn("correct_answer", prompt)
+        self.assertNotIn("original_attempts", prompt)
+        self.assertNotIn("历史作答-0", prompt)
+        self.assertNotIn("crop_image_ref", prompt)
+        self.assertNotIn("student_facing_assets", prompt)
+        self.assertNotIn("paper_id", prompt)
+        self.assertNotIn('"correction"', prompt)
+
     def rendered_pdf_has_visible_pixels(self, path: Path, root: Path) -> bool:
         if not shutil.which("pdftoppm"):
             self.skipTest("pdftoppm is not available")

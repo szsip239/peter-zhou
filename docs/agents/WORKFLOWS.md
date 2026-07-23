@@ -40,12 +40,14 @@
 
 ## Running Agent Workflows
 
-1. Use `skills/peter-zhou/scripts/workflow.py start/status/resume/list` for the normal path. Lower-level CLIs remain diagnostic and repair adapters.
+1. Use `skills/peter-zhou/scripts/workflow.py start/status/resume/list` for the normal path. Use the read-only `metrics` command for performance diagnosis. Lower-level CLIs remain diagnostic and repair adapters.
 2. Read only the returned `workflow_result.v1.next_action`. The Agent performs the named vision, grading, teaching, or image task and returns exactly the required schema.
 3. Reuse an existing run with the same fingerprint. Use `--refresh` only when the user explicitly requests regeneration or replacement.
 4. Workflow manifests under `data/workflows/` contain operational refs and statuses only. Do not add learning-session, aggregate-progress, or hidden-answer content to them.
 5. Use `doctor.py --workflow <kind> --json` before a workflow-specific capability check.
 6. Use `data_doctor.py audit` for dangling refs, invalid published assets, visual questions without safe assets, and resumable/failed runs. Use `storage` to separate canonical bytes from caches. `prune-cache` is dry-run unless `--apply` is explicit.
+7. `workflow.py metrics --data-dir <dir> --json` aggregates fixed operational fields only: durations, task/wait counts, prompt/image bytes, external adapters, and cache outcomes. Never put question text, answers, student content, or paths in `performance_metrics`.
+8. Let scripts build the Agent task packet. Correction-practice generation uses a bounded wrong-question projection; grading sends submitted answers once and deduplicates canonical grading targets. Do not replace these prompts with full durable records.
 
 ## Ingesting Source Papers
 
@@ -114,7 +116,7 @@
 
 ## Generating Correction Papers
 
-1. Start `workflow.py start --kind correction_paper --candidate <json>` for the normal paper path.
+1. Start `workflow.py start --kind correction_paper` for the normal paper path. `--candidate <json>` is a compatibility/testing input only.
 2. Select non-mastered wrong questions by ascending `mastery_score` unless the user specifies a different scope.
 3. The workflow must stop at `printability_review` before rendering. Use native vision to compare every selected original question's raw crop with its clean stem, options, context, answer basis, and `student_facing_assets[]`. Reject incomplete, ambiguous, unsolvable, contaminated, truncated, mismatched, or answer-leaking items.
 4. Resume with `correction_printability_review.v1`. Scripts persist `RawMistakeRecord.print_review` with the Agent decision plus a SHA-256 fingerprint of all student-visible question data, grading basis, and asset bytes. Rejected questions are excluded; any later content or asset change makes approval stale and requires another review.
@@ -154,7 +156,7 @@
 2. Import the downloaded file with `skills/peter-zhou/scripts/submission_intake.py import --data-dir <dir> --file <json> --json`.
 3. The import step validates `answer_submission_bundle.v1`, rejects inline explanation practice submissions that include answer keys or solution notes, creates `data/answer-submissions/inbox/`, `processed/`, and `failed/`, and stages the submitted bundle in `inbox/`.
 4. Do not grade `client_status=draft` bundles. Drafts belong in browser `localStorage` unless the user explicitly converts/submits them.
-5. Build the grading prompt with `skills/peter-zhou/scripts/submission_intake.py build-grading-prompt --data-dir <dir> --submission-id <id> --output <md> --json`.
+5. Build the grading prompt with `skills/peter-zhou/scripts/submission_intake.py build-grading-prompt --data-dir <dir> --submission-id <id> --output <md> --json`. The script sends each submitted answer once and deduplicates its canonical grading target; do not append the full submission bundle or complete mistake records.
 6. Have the agent return `answer_grading_result.v1` JSON. The agent must not write durable JSON directly.
 7. Apply high-confidence/no-review results with `skills/peter-zhou/scripts/submission_intake.py apply-grading --data-dir <dir> --submission-id <id> --grading-result <json> --json`.
 8. `apply-grading` updates original attempts, durable practice attempts, or inline-practice linked counters, then moves the submission from `inbox/` to `processed/`. If any grading item has `needs_review=true`, review before applying.

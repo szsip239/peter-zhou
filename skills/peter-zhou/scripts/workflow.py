@@ -8,6 +8,7 @@ from datetime import datetime
 import json
 from pathlib import Path
 import sys
+import time
 from typing import Any
 
 from agent_chat_review import (
@@ -50,6 +51,15 @@ from workflow_store import (
     save_workflow,
     workflow_fingerprint,
     workflow_path,
+)
+from workflow_metrics import (
+    aggregate_workflow_metrics,
+    empty_workflow_metrics,
+    record_agent_task_resumed,
+    record_boundary_issued,
+    record_cache_event,
+    record_external_call,
+    record_script_call,
 )
 
 
@@ -98,6 +108,7 @@ def new_run(
             "warnings": [],
             "error": None,
             "inputs": inputs,
+            "performance_metrics": empty_workflow_metrics(),
             "created_at": now,
             "updated_at": now,
         },
@@ -108,6 +119,25 @@ def new_run(
 def recognition_start(data_dir: Path, run: dict[str, Any]) -> None:
     manifest_path = Path(run["inputs"]["source_manifest_path"])
     manifest = load_manifest(manifest_path)
+    preparation_metrics = manifest.get("preparation_metrics")
+    if isinstance(preparation_metrics, dict):
+        cache_hit = preparation_metrics.get("rendered_pages_cache_hit")
+        render_ms = preparation_metrics.get("pdf_render_ms")
+        if isinstance(cache_hit, bool):
+            record_cache_event(
+                run,
+                cache="rendered_pages",
+                outcome="hit" if cache_hit else "miss",
+                at=run["updated_at"],
+            )
+        if cache_hit is False and isinstance(render_ms, int) and render_ms >= 0:
+            record_external_call(
+                run,
+                adapter="pdftoppm",
+                duration_ms=render_ms,
+                outcome="success",
+                at=run["updated_at"],
+            )
     run_dir = workflow_path(data_dir, run["workflow_id"]).parent
     prompt_path = run_dir / "native-vision-prompt.md"
     route_contract = """
@@ -217,7 +247,19 @@ def explanation_start(data_dir: Path, run: dict[str, Any]) -> None:
                         ],
                     }
                 )
+                record_cache_event(
+                    run,
+                    cache="explanation_archive",
+                    outcome="hit",
+                    at=run["updated_at"],
+                )
                 return
+        record_cache_event(
+            run,
+            cache="explanation_archive",
+            outcome="miss",
+            at=run["updated_at"],
+        )
     run_dir = workflow_path(data_dir, run["workflow_id"]).parent
     prompt_path = run_dir / "explanation-prompt.md"
     atomic_write_text(
@@ -339,6 +381,13 @@ def correction_paper_start(data_dir: Path, run: dict[str, Any], now: str) -> Non
 
     selected = selected_wrong_questions(data_dir, int(run["inputs"]["max_wrong"]))
     pending = pending_printability_reviews(data_dir, selected)
+    if selected:
+        record_cache_event(
+            run,
+            cache="printability_review",
+            outcome="miss" if pending else "hit",
+            at=now,
+        )
     if pending:
         run_dir = workflow_path(data_dir, run["workflow_id"]).parent
         prompt_path = run_dir / "printability-review-prompt.md"
@@ -540,7 +589,6 @@ def start_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
         knowledge_start(args.data_dir, run)
     elif args.kind == "correction_paper":
         correction_paper_start(args.data_dir, run, args.now)
-    save_workflow(args.data_dir, run)
     return run, False
 
 
@@ -616,10 +664,18 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
         selected = select_result(data_dir, manifest_path, agent_output, None)
     except ValidationError as native_error:
         fallback_path = run_dir / "doubao-fallback.json"
+        fallback_started = time.perf_counter()
         try:
             doubao_fallback(manifest_path, fallback_path)
             selected = select_result(data_dir, manifest_path, agent_output, fallback_path)
         except ValidationError as fallback_error:
+            record_external_call(
+                run,
+                adapter="doubao_fallback",
+                duration_ms=int((time.perf_counter() - fallback_started) * 1000),
+                outcome="failed",
+                at=now,
+            )
             run.update(
                 {
                     "status": "failed",
@@ -635,6 +691,13 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
                 }
             )
             return
+        record_external_call(
+            run,
+            adapter="doubao_fallback",
+            duration_ms=int((time.perf_counter() - fallback_started) * 1000),
+            outcome="success",
+            at=now,
+        )
     ingested = ingest_recognition_result(
         data_dir,
         Path(selected["canonical_result_path"]),
@@ -1094,6 +1157,8 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     run = load_workflow(args.data_dir, args.workflow_id)
     if run["status"] == "completed":
         return run, True
+    if run["status"] == "waiting_for_agent" and args.agent_output is not None:
+        record_agent_task_resumed(run, args.now)
     if args.stop:
         if run["workflow_kind"] != "agent_chat_review":
             raise ValidationError("--stop is only supported for agent_chat_review")
@@ -1136,11 +1201,9 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
                 "updated_at": args.now,
             }
         )
-        save_workflow(args.data_dir, run)
         return run, False
     if run["workflow_kind"] == "agent_chat_review":
         resume_agent_chat_review(args.data_dir, run, args)
-        save_workflow(args.data_dir, run)
         return run, False
     if args.agent_output is None:
         raise ValidationError("resume requires --agent-output for the current step")
@@ -1167,7 +1230,6 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
         resume_correction_paper(args.data_dir, run, args.agent_output, args.now)
     else:
         raise ValidationError(f"resume is not implemented for {run['workflow_kind']}")
-    save_workflow(args.data_dir, run)
     return run, False
 
 
@@ -1533,6 +1595,10 @@ def build_parser() -> argparse.ArgumentParser:
     list_parser = subparsers.add_parser("list")
     list_parser.add_argument("--data-dir", required=True, type=Path)
     list_parser.add_argument("--json", action="store_true")
+
+    metrics = subparsers.add_parser("metrics")
+    metrics.add_argument("--data-dir", required=True, type=Path)
+    metrics.add_argument("--json", action="store_true")
     return parser
 
 
@@ -1544,17 +1610,46 @@ def main() -> int:
     args = build_parser().parse_args()
     if hasattr(args, "now"):
         args.now = resolved_now(args.now)
+    started_at = getattr(args, "now", resolved_now(""))
+    started_clock = time.perf_counter()
     try:
         if args.command == "start":
             run, reused = start_workflow(args)
+            if not reused:
+                record_cache_event(
+                    run,
+                    cache="workflow_fingerprint",
+                    outcome="miss",
+                    at=args.now,
+                )
+            record_boundary_issued(run, args.now)
+            record_script_call(
+                run,
+                operation="start",
+                started_at=started_at,
+                duration_ms=int((time.perf_counter() - started_clock) * 1000),
+                reused=reused,
+            )
+            save_workflow(args.data_dir, run)
             payload = result_envelope(run, reused=reused)
         elif args.command == "resume":
             run, reused = resume_workflow(args)
+            record_boundary_issued(run, args.now)
+            record_script_call(
+                run,
+                operation="resume",
+                started_at=started_at,
+                duration_ms=int((time.perf_counter() - started_clock) * 1000),
+                reused=reused,
+            )
+            save_workflow(args.data_dir, run)
             payload = result_envelope(run, reused=reused)
         elif args.command == "status":
             payload = result_envelope(load_workflow(args.data_dir, args.workflow_id))
         elif args.command == "list":
             payload = list_envelope(args.data_dir)
+        elif args.command == "metrics":
+            payload = aggregate_workflow_metrics(list_workflows(args.data_dir))
         else:
             raise ValidationError(f"unsupported command: {args.command}")
     except ValidationError as exc:
