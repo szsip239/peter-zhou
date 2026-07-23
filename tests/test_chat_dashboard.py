@@ -108,6 +108,30 @@ class ChatDashboardTests(unittest.TestCase):
             self.assertIn("回复编号或直接说出操作", markdown)
             self.assertLess(len(markdown.splitlines()), 40)
 
+            dashboard = json.loads(self.run_dashboard(data_dir, "--json").stdout)
+            self.assertEqual(dashboard["markdown"], markdown)
+            correction = next(
+                action
+                for action in dashboard["actions"]
+                if action["action_id"] == "generate_correction_paper"
+            )
+            self.assertEqual(correction["workflow_kind"], "correction_paper")
+            self.assertEqual(correction["execution"]["kind"], "workflow")
+            self.assertEqual(
+                correction["execution"]["argv"],
+                [
+                    "python3",
+                    "skills/peter-zhou/scripts/workflow.py",
+                    "start",
+                    "--data-dir",
+                    str(data_dir.resolve()),
+                    "--kind",
+                    "correction_paper",
+                    "--json",
+                ],
+            )
+            self.assertEqual(correction["prompt"], "按掌握度从低到高生成订正卷")
+
     def test_empty_dashboard_starts_with_onboarding_actions(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir) / "data"
@@ -120,6 +144,23 @@ class ChatDashboardTests(unittest.TestCase):
             self.assertIn("🔄 检查待入库试卷", result.stdout)
             self.assertIn("📷 识别新试卷", result.stdout)
             self.assertIn("🪪 初始化学习档案", result.stdout)
+            dashboard = json.loads(self.run_dashboard(data_dir, "--json").stdout)
+            refresh = next(
+                action
+                for action in dashboard["actions"]
+                if action["action_id"] == "refresh_sources"
+            )
+            self.assertIsNone(refresh["workflow_kind"])
+            self.assertEqual(refresh["execution"]["kind"], "script")
+            self.assertEqual(
+                refresh["execution"]["argv"],
+                [
+                    "python3",
+                    "skills/peter-zhou/scripts/runtime_config.py",
+                    "refresh",
+                    "--json",
+                ],
+            )
 
     def test_dashboard_marks_questions_reopened_by_latest_wrong_redo(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -304,6 +345,10 @@ class ChatDashboardTests(unittest.TestCase):
             for action in json.loads(self.run_dashboard(data_dir, "--json").stdout)["actions"]:
                 self.assertIn(
                     f'data-copy-prompt="{action["prompt"]}"',
+                    markup,
+                )
+                self.assertIn(
+                    f'data-action-id="{action["action_id"]}"',
                     markup,
                 )
             self.assertIn("回到 Agent 对话执行", markup)

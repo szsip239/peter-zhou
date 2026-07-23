@@ -4,7 +4,7 @@ This skill uses schema-like Python validators instead of letting an LLM write du
 
 Public scripts:
 
-- `scripts/workflow.py start|status|resume|list ... --json` is the normal Agent-facing orchestration interface. It persists `workflow_run.v1` under `data/workflows/` and always returns `workflow_result.v1`.
+- `scripts/workflow.py start|status|resume|list ... --json` is the normal Agent-facing orchestration interface. It persists `workflow_run.v1` under `data/workflows/` and always returns `workflow_result.v1`. `metrics` returns the read-only `workflow_metrics_report.v1`.
 - `scripts/data_doctor.py audit|storage|prune-cache --data-dir <dir> --json` reports reference/status/storage problems and previews safe reproducible-cache cleanup.
 - `scripts/validate_record.py --kind <kind> <record.json>` validates a single record.
 - `scripts/validate_record.py --kind source-document --previous-status <status> <record.json>` also validates a source status transition.
@@ -40,7 +40,7 @@ Public scripts:
 - `scripts/learning_profile.py interview-prompt --json` prints the short first-use interview prompt and candidate shape.
 - `scripts/learning_profile.py upsert --data-dir <dir> --candidate <json> --now <iso-time> --json` validates and writes the single local `LearningProfile` at `data/learning-profile.json`.
 - `scripts/learning_profile.py show --data-dir <dir> --json` reads and validates the current local profile when present.
-- `scripts/chat_dashboard.py --data-dir <dir> [--top-n 3] [--json]` computes a compact Agent-chat dashboard from the canonical overview and latest source queue. Markdown is the default output; `--json` exposes the view model, including `pending_intake_count` (`status=new`), `pending_review_count` (`status=processed`), and `failed_source_count`, for tests and host integrations.
+- `scripts/chat_dashboard.py --data-dir <dir> [--top-n 3] [--json]` computes a compact Agent-chat dashboard from the canonical overview and latest source queue. Markdown is the default output; `--json` exposes the same rendered `markdown` plus source counts and actions with stable `action_id`, optional `workflow_kind`, structured `execution`, and a natural-language `prompt` fallback.
 - `scripts/ssh_source_sync.py refresh --ssh-target <runtime-user@host> --remote-dir <windows-path> --cache-dir <ignored-cache> --data-dir <dir> [--retry-failed] --json` is an optional adapter for a remote Windows source. It delegates queue/manifests to `source_queue.py`, emits `peter_zhou_ssh_source_refresh.v1`, and never includes credentials or the SSH target in output.
 - `scripts/runtime_snapshot.py pull --ssh-target <runtime-user@host> --remote-data-dir <absolute-path> [--snapshot-dir tmp/runtime-data-snapshot] [--dry-run] --json` optionally pulls runtime data into an isolated development snapshot. Its output schema is `runtime_data_snapshot.v1`; it has no push mode and refuses the repository production `data/` destination.
 - `scripts/knowledge_learning.py audit-teachany-source --json` validates the vendored TeachAny source manifest, MIT license, original asset paths, copy mode, and sha256 hashes used by the deep courseware adaptation.
@@ -70,6 +70,8 @@ Source manifests emitted by `source_queue.py prepare` are workflow inputs rather
 
 - `document_image_path` / `document_image_ref`: one stitched whole-paper PNG for the model to inspect first.
 - `pages[]`: individual page PNGs for close reading and crop-region page references.
+
+`agent_chat_item_grading.v1` is a transient Agent output used only by the combined Agent-chat resume path. It contains `task_id`, `is_correct`, `grading_notes`, `confidence`, and `needs_review`. Scripts bind it to the deterministic submission id, normalize it to `answer_grading_result.v1`, and apply it through the existing submission intake; the compact object is not a new durable learning record.
 
 `recognition-result.wrong_questions[].crop_regions[]` must include normalized crop coordinates so scripts can create accurate durable screenshots:
 

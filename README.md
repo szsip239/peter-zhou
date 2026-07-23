@@ -192,7 +192,9 @@ python3 skills/peter-zhou/scripts/chat_dashboard.py \
   --minecraft-html "$HOME/.peter-zhou/data/dashboard/minecraft/index.html"
 ```
 
-浏览器页面不会直接修改数据。页面按钮复制自然语言指令，实际识别、出题、批改和持久化仍回到 Agent 与脚本完成。
+浏览器页面不会直接修改数据。页面按钮复制自然语言指令，实际识别、出题、批改和持久化仍回到 Agent 与脚本完成。Dashboard JSON 中的每个动作同时提供稳定 `action_id` 和受控 `execution` 数据；Agent 优先使用其中的 `argv` 或子 Skill 路由，不再重新拼装命令。
+
+Agent 集成使用同一命令的 `--json` 输出：发送其中的 `markdown` 给用户，并保留 `actions` 处理编号回复，一次调用即可完成展示和路由。
 
 ## 项目架构
 
@@ -254,6 +256,8 @@ python3 skills/peter-zhou/scripts/workflow.py metrics \
 每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。
 
 `metrics` 按工作流类型汇总脚本耗时、Agent 任务与等待、提示词/图片字节数、外部 fallback 和缓存命中。指标使用固定字段与枚举，只记录运行数据，不保存题干、答案、学生文本或文件路径。订正出题和答题批改的 Agent 任务包由脚本生成最小投影并去重，同一份耐久记录不会被反复塞入提示词。
+
+“今日 10 分钟复习”在问题展示时提供仅供 Agent 读取的评分依据。学生回答后，Agent 用 `agent_chat_item_grading.v1` 与答案一起执行一次 `resume`，脚本仍通过统一答题提交和计分通道落库；旧的答案提交、再单独批改路径继续兼容。
 
 ## 数据与安全边界
 

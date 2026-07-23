@@ -116,9 +116,13 @@ def workflow_fingerprint(kind: str, inputs: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
-def allocate_workflow_id(data_dir: Path, kind: str, fingerprint: str, refresh: bool) -> str:
+def base_workflow_id(kind: str, fingerprint: str) -> str:
     slug = kind.replace("_", "-")
-    base = f"workflow-{slug}-{fingerprint[:12]}"
+    return f"workflow-{slug}-{fingerprint[:12]}"
+
+
+def allocate_workflow_id(data_dir: Path, kind: str, fingerprint: str, refresh: bool) -> str:
+    base = base_workflow_id(kind, fingerprint)
     if not refresh or not workflow_path(data_dir, base).exists():
         return base
     counter = 2
@@ -128,15 +132,17 @@ def allocate_workflow_id(data_dir: Path, kind: str, fingerprint: str, refresh: b
 
 
 def find_by_fingerprint(data_dir: Path, kind: str, fingerprint: str) -> dict[str, Any] | None:
-    for run_path in sorted(workflow_root(data_dir).glob("workflow-*/run.json")):
-        try:
-            run = json.loads(run_path.read_text(encoding="utf-8"))
-            validate_workflow_run(run)
-        except (OSError, json.JSONDecodeError, ValidationError):
-            continue
-        if run["workflow_kind"] == kind and run["fingerprint"] == fingerprint:
-            return run
-    return None
+    path = workflow_path(data_dir, base_workflow_id(kind, fingerprint))
+    if not path.is_file():
+        return None
+    try:
+        run = json.loads(path.read_text(encoding="utf-8"))
+        validate_workflow_run(run)
+    except (OSError, json.JSONDecodeError, ValidationError):
+        return None
+    if run["workflow_kind"] != kind or run["fingerprint"] != fingerprint:
+        return None
+    return run
 
 
 def save_workflow(data_dir: Path, run: dict[str, Any]) -> None:

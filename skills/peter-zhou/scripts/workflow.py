@@ -59,6 +59,7 @@ from workflow_metrics import (
     record_boundary_issued,
     record_cache_event,
     record_external_call,
+    record_inline_agent_task,
     record_script_call,
 )
 
@@ -366,11 +367,6 @@ def knowledge_start(data_dir: Path, run: dict[str, Any]) -> None:
 
 
 def correction_paper_start(data_dir: Path, run: dict[str, Any], now: str) -> None:
-    from doctor import check_python_module
-
-    reportlab = check_python_module("reportlab", "reportlab.platypus")
-    if not reportlab["ok"]:
-        raise ValidationError(f"correction-paper preflight failed: {reportlab['detail']}")
     from correction_practice import (
         generate_correction_paper,
         pending_printability_reviews,
@@ -380,14 +376,35 @@ def correction_paper_start(data_dir: Path, run: dict[str, Any], now: str) -> Non
     )
 
     selected = selected_wrong_questions(data_dir, int(run["inputs"]["max_wrong"]))
-    pending = pending_printability_reviews(data_dir, selected)
-    if selected:
-        record_cache_event(
-            run,
-            cache="printability_review",
-            outcome="miss" if pending else "hit",
-            at=now,
+    if not selected:
+        run.update(
+            {
+                "status": "completed",
+                "completed_steps": [*run["completed_steps"], "select_mistakes", "no_op"],
+                "current_step": None,
+                "next_action": None,
+                "result_summary": {
+                    "outcome": "no_op",
+                    "reason": "no_eligible_correction_questions",
+                    "selected_count": 0,
+                },
+                "updated_at": now,
+            }
         )
+        return
+
+    from doctor import check_python_module
+
+    reportlab = check_python_module("reportlab", "reportlab.platypus")
+    if not reportlab["ok"]:
+        raise ValidationError(f"correction-paper preflight failed: {reportlab['detail']}")
+    pending = pending_printability_reviews(data_dir, selected)
+    record_cache_event(
+        run,
+        cache="printability_review",
+        outcome="miss" if pending else "hit",
+        at=now,
+    )
     if pending:
         run_dir = workflow_path(data_dir, run["workflow_id"]).parent
         prompt_path = run_dir / "printability-review-prompt.md"
@@ -1245,6 +1262,8 @@ def start_chat_item_grading(
     run: dict[str, Any],
     student_answer: str,
     now: str,
+    *,
+    issue_agent_task: bool = True,
 ) -> None:
     plan = load_chat_review_plan(Path(run["inputs"]["review_plan_path"]))
     task_index = int(run["inputs"]["current_task_index"])
@@ -1290,23 +1309,28 @@ def start_chat_item_grading(
     bundle_path = run_dir / f"{submission_id}.json"
     atomic_write_json(bundle_path, bundle)
     imported = import_submission(data_dir, bundle_path)
-    prompt_path = run_dir / f"{submission_id}-grading-prompt.md"
-    build_grading_prompt(data_dir, submission_id, prompt_path)
     run["inputs"]["pending_submission_id"] = submission_id
+    next_grading_action = None
+    status = "validating"
+    if issue_agent_task:
+        prompt_path = run_dir / f"{submission_id}-grading-prompt.md"
+        build_grading_prompt(data_dir, submission_id, prompt_path)
+        next_grading_action = next_action(
+            "agent_task",
+            prompt_path,
+            [imported["submission_ref"]],
+            "answer_grading_result.v1",
+            (
+                f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
+                f"--workflow-id {run['workflow_id']} --agent-output <grading.json> --json"
+            ),
+        )
+        status = "waiting_for_agent"
     run.update(
         {
-            "status": "waiting_for_agent",
+            "status": status,
             "current_step": "grading",
-            "next_action": next_action(
-                "agent_task",
-                prompt_path,
-                [imported["submission_ref"]],
-                "answer_grading_result.v1",
-                (
-                    f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
-                    f"--workflow-id {run['workflow_id']} --agent-output <grading.json> --json"
-                ),
-            ),
+            "next_action": next_grading_action,
             "artifacts": [
                 *run["artifacts"],
                 {
@@ -1318,6 +1342,62 @@ def start_chat_item_grading(
             "updated_at": now,
         }
     )
+
+
+def validate_chat_item_grading(path: Path, expected_task_id: str) -> dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValidationError("invalid Agent-chat item grading JSON") from exc
+    if not isinstance(raw, dict) or raw.get("schema_version") != "agent_chat_item_grading.v1":
+        raise ValidationError("Agent-chat item grading must use agent_chat_item_grading.v1")
+    if raw.get("task_id") != expected_task_id:
+        raise ValidationError("Agent-chat item grading task_id does not match current question")
+    if not isinstance(raw.get("is_correct"), bool):
+        raise ValidationError("Agent-chat item grading is_correct must be boolean")
+    if not isinstance(raw.get("grading_notes"), str) or not raw["grading_notes"].strip():
+        raise ValidationError("Agent-chat item grading requires grading_notes")
+    confidence = raw.get("confidence")
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not 0 <= confidence <= 1
+    ):
+        raise ValidationError("Agent-chat item grading confidence must be between 0 and 1")
+    if not isinstance(raw.get("needs_review"), bool):
+        raise ValidationError("Agent-chat item grading needs_review must be boolean")
+    return raw
+
+
+def write_chat_grading_result(
+    data_dir: Path,
+    run: dict[str, Any],
+    compact_grading: dict[str, Any],
+    now: str,
+) -> Path:
+    submission_id = run["inputs"]["pending_submission_id"]
+    path = (
+        workflow_path(data_dir, run["workflow_id"]).parent
+        / f"{submission_id}-grading.json"
+    )
+    atomic_write_json(
+        path,
+        {
+            "schema_version": "answer_grading_result.v1",
+            "submission_id": submission_id,
+            "graded_at": now,
+            "items": [
+                {
+                    "submission_item_id": "item-0001",
+                    "is_correct": compact_grading["is_correct"],
+                    "grading_notes": compact_grading["grading_notes"],
+                    "confidence": float(compact_grading["confidence"]),
+                    "needs_review": compact_grading["needs_review"],
+                }
+            ],
+        },
+    )
+    return path
 
 
 def finish_chat_item_grading(
@@ -1354,6 +1434,9 @@ def finish_chat_item_grading(
         "grading_notes": grade["grading_notes"],
         "mastery_changes": score_changes,
     }
+    grading_context_path = run["inputs"].get("grading_context_path")
+    if not isinstance(grading_context_path, str):
+        grading_context_path = str(data_dir / run["inputs"]["grading_context_ref"])
     if task_index + 1 < len(plan["tasks"]):
         run.update(
             {
@@ -1364,6 +1447,7 @@ def finish_chat_item_grading(
                     task_index + 1,
                     len(plan["tasks"]),
                     previous_feedback=feedback,
+                    agent_context_ref=grading_context_path,
                 ),
                 "completed_steps": [*run["completed_steps"], f"grade_task_{task_index + 1}"],
                 "updated_at": now,
@@ -1505,13 +1589,19 @@ def resume_agent_chat_review(
             run_dir,
         )
         run["inputs"]["review_plan_path"] = refs["plan_path"]
+        run["inputs"]["grading_context_path"] = refs["grading_context_path"]
         run["inputs"]["grading_context_ref"] = refs["grading_context_ref"]
         plan = load_chat_review_plan(Path(refs["plan_path"]))
         run.update(
             {
                 "status": "waiting_for_user_review",
                 "current_step": "user_answer",
-                "next_action": question_action(plan["tasks"][0], 0, len(plan["tasks"])),
+                "next_action": question_action(
+                    plan["tasks"][0],
+                    0,
+                    len(plan["tasks"]),
+                    agent_context_ref=refs["grading_context_path"],
+                ),
                 "completed_steps": [*run["completed_steps"], "generate_transfer", "build_plan"],
                 "updated_at": args.now,
             }
@@ -1520,6 +1610,31 @@ def resume_agent_chat_review(
     if run["current_step"] == "user_answer":
         if args.student_answer is None:
             raise ValidationError("current review question requires --student-answer")
+        if args.agent_output is not None:
+            if not args.agent_output.is_file():
+                raise ValidationError(f"agent output not found: {args.agent_output}")
+            plan = load_chat_review_plan(Path(run["inputs"]["review_plan_path"]))
+            task_index = int(run["inputs"]["current_task_index"])
+            compact = validate_chat_item_grading(
+                args.agent_output,
+                plan["tasks"][task_index]["task_id"],
+            )
+            record_inline_agent_task(
+                run,
+                step="grading",
+                at=args.now,
+                prompt_path=run["inputs"].get("grading_context_path"),
+            )
+            start_chat_item_grading(
+                data_dir,
+                run,
+                args.student_answer,
+                args.now,
+                issue_agent_task=False,
+            )
+            grading_path = write_chat_grading_result(data_dir, run, compact, args.now)
+            finish_chat_item_grading(data_dir, run, grading_path, args.now)
+            return
         start_chat_item_grading(data_dir, run, args.student_answer, args.now)
         return
     if run["current_step"] == "grading":

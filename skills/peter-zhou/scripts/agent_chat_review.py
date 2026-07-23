@@ -194,17 +194,25 @@ def build_plan(
         "workflow_id": workflow_id,
         "tasks": visible_tasks,
     }
+    grading_tasks = [
+        {
+            "task_id": "task-0001",
+            "expected_answer": original["correct_answer"],
+            "solution_notes": original.get("solution_outline", ""),
+        }
+    ]
+    grading_tasks.extend(
+        {
+            "task_id": task["task_id"],
+            "expected_answer": task["expected_answer"],
+            "solution_notes": task["solution_notes"],
+        }
+        for task in transfer
+    )
     grading = {
         "schema_version": GRADING_CONTEXT_SCHEMA,
         "workflow_id": workflow_id,
-        "tasks": [
-            {
-                "task_id": task["task_id"],
-                "expected_answer": task["expected_answer"],
-                "solution_notes": task["solution_notes"],
-            }
-            for task in transfer
-        ],
+        "tasks": grading_tasks,
     }
     plan_path = run_dir / "agent-chat-plan.json"
     grading_path = run_dir / "agent-chat-grading.json"
@@ -232,14 +240,21 @@ def question_action(
     position: int,
     total: int,
     previous_feedback: dict[str, Any] | None = None,
+    agent_context_ref: str | None = None,
 ) -> dict[str, Any]:
     action = {
         "kind": "user_question",
         "required_output_schema": "student_answer.text",
         "question": task,
         "progress": {"position": position + 1, "total": total},
-        "resume_command": "resume with --student-answer <answer>",
+        "resume_command": (
+            "resume with --student-answer <answer> "
+            "--agent-output <agent-chat-item-grading.json>"
+        ),
     }
+    if agent_context_ref is not None:
+        action["agent_context_ref"] = agent_context_ref
+        action["agent_output_schema"] = "agent_chat_item_grading.v1"
     if previous_feedback is not None:
         action["previous_feedback"] = previous_feedback
     return action

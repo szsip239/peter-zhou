@@ -48,6 +48,7 @@
 6. Use `data_doctor.py audit` for dangling refs, invalid published assets, visual questions without safe assets, and resumable/failed runs. Use `storage` to separate canonical bytes from caches. `prune-cache` is dry-run unless `--apply` is explicit.
 7. `workflow.py metrics --data-dir <dir> --json` aggregates fixed operational fields only: durations, task/wait counts, prompt/image bytes, external adapters, and cache outcomes. Never put question text, answers, student content, or paths in `performance_metrics`.
 8. Let scripts build the Agent task packet. Correction-practice generation uses a bounded wrong-question projection; grading sends submitted answers once and deduplicates canonical grading targets. Do not replace these prompts with full durable records.
+9. Workflow IDs contain the fingerprint prefix. Normal idempotent lookup reads the deterministic run path directly; do not restore a scan over every workflow file.
 
 ## Ingesting Source Papers
 
@@ -161,6 +162,15 @@
 7. Apply high-confidence/no-review results with `skills/peter-zhou/scripts/submission_intake.py apply-grading --data-dir <dir> --submission-id <id> --grading-result <json> --json`.
 8. `apply-grading` updates original attempts, durable practice attempts, or inline-practice linked counters, then moves the submission from `inbox/` to `processed/`. If any grading item has `needs_review=true`, review before applying.
 
+## Running Agent-Chat Correction
+
+1. Start `workflow.py start --kind agent_chat_review --data-dir <dir> --json`. The first Agent task creates 2-3 transfer questions; scripts build the private grading context and show the first student question.
+2. Show only `next_action.question` and prior feedback. Never expose or quote the file at `next_action.agent_context_ref` to the student.
+3. Before asking the question, read the current task's expected answer and grading notes from that private context. After the student answers, return `agent_chat_item_grading.v1`, then call `resume` once with both `--student-answer <answer>` and `--agent-output <grading.json>`.
+4. The combined resume stages the same `AnswerSubmissionBundle`, normalizes to `answer_grading_result.v1`, applies through `apply_grading`, and immediately returns the next question or completion summary. Agent judgment and mastery rules do not move into Python.
+5. Runs created before this contract remain compatible with the two-step path: resume with `--student-answer`, then resume the emitted grading task with `answer_grading_result.v1`.
+6. If correction-paper selection is empty, finish deterministically without an Agent task. An empty configured source refresh likewise returns zero manifests and no recognition task.
+
 ## Generating Knowledge Pages
 
 1. Trigger when the user asks to learn a knowledge point, or when overview surfaces a weak high-frequency tag and the user confirms the recommendation.
@@ -201,11 +211,11 @@
 ## Showing The Agent-Chat Dashboard
 
 1. Trigger the dashboard for general Peter Zhou startup, status/progress questions, or “what should I do next”. A specific operation request bypasses it and routes directly.
-2. Run `skills/peter-zhou/scripts/chat_dashboard.py --data-dir <dir> --top-n 3` and send the generated Markdown in chat. The script dynamically scans `knowledge-modules/*/topic-*/courseware-metadata.json`; it shows only `rendered_and_validated` modules with an existing HTML file contained by `data/`.
+2. Run `skills/peter-zhou/scripts/chat_dashboard.py --data-dir <dir> --top-n 3 --json`, send its `markdown` field in chat, and retain `actions` for the next numeric reply. The script dynamically scans `knowledge-modules/*/topic-*/courseware-metadata.json`; it shows only `rendered_and_validated` modules with an existing HTML file contained by `data/`.
 3. Treat `status=new` as待入库, `status=processed` as已入库待审核, and `status=failed` as待重试. These counts reflect the latest prepared source queue.
 4. For `检查待入库试卷`, run `runtime_config.py refresh --json`. If pending sources exist, the Dashboard changes the action to `处理待入库试卷`.
 5. Preserve its compact emoji sections, numbered actions, validated-course links, and links to existing local assets. Numbered actions are chat commands, not fake click handlers. Never register deep modules in `knowledge-pages/index.json` or maintain a second Dashboard index.
-6. Resolve a numeric reply against the most recently displayed dashboard, then execute that action's natural-language prompt through the matching subskill.
+6. Resolve a numeric reply against the most recently displayed dashboard. Execute its structured `execution` contract first: use an `argv` array directly for script/workflow actions, or route the named subskill/operation with its validated arguments. Use `prompt` only as a natural-language fallback; never execute it as shell text.
 7. Keep links only for files that exist. Plain Agent skills can provide clickable Markdown file links, but cannot promise portable click-to-run buttons across hosts.
 
 ## Reference Project Review

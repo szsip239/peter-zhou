@@ -129,44 +129,215 @@ def dashboard_links(data_dir: Path, overview: dict[str, Any]) -> list[dict[str, 
 
 
 def dashboard_actions(
+    data_dir: Path,
     overview: dict[str, Any],
     pending_intake: int,
     pending_reviews: int,
     profile_exists: bool,
-) -> list[dict[str, str]]:
-    actions: list[dict[str, str]] = []
+) -> list[dict[str, Any]]:
+    resolved_data_dir = str(data_dir.resolve())
+    workflow_script = "skills/peter-zhou/scripts/workflow.py"
+
+    def workflow_action(
+        action_id: str,
+        icon: str,
+        label: str,
+        prompt: str,
+        workflow_kind: str,
+        extra_argv: list[str] | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "action_id": action_id,
+            "icon": icon,
+            "label": label,
+            "prompt": prompt,
+            "workflow_kind": workflow_kind,
+            "execution": {
+                "kind": "workflow",
+                "argv": [
+                    "python3",
+                    workflow_script,
+                    "start",
+                    "--data-dir",
+                    resolved_data_dir,
+                    "--kind",
+                    workflow_kind,
+                    *(extra_argv or []),
+                    "--json",
+                ],
+            },
+        }
+
+    def script_action(
+        action_id: str,
+        icon: str,
+        label: str,
+        prompt: str,
+        argv: list[str],
+    ) -> dict[str, Any]:
+        return {
+            "action_id": action_id,
+            "icon": icon,
+            "label": label,
+            "prompt": prompt,
+            "workflow_kind": None,
+            "execution": {"kind": "script", "argv": argv},
+        }
+
+    def subskill_action(
+        action_id: str,
+        icon: str,
+        label: str,
+        prompt: str,
+        subskill: str,
+        operation: str,
+        arguments: dict[str, Any],
+    ) -> dict[str, Any]:
+        return {
+            "action_id": action_id,
+            "icon": icon,
+            "label": label,
+            "prompt": prompt,
+            "workflow_kind": None,
+            "execution": {
+                "kind": "subskill",
+                "subskill": subskill,
+                "operation": operation,
+                "arguments": arguments,
+            },
+        }
+
+    actions: list[dict[str, Any]] = []
     if pending_intake:
-        actions.append({"icon": "📥", "label": "处理待入库试卷", "prompt": "处理当前待入库试卷"})
+        actions.append(
+            subskill_action(
+                "process_pending_sources",
+                "📥",
+                "处理待入库试卷",
+                "处理当前待入库试卷",
+                "recognition",
+                "process_pending_sources",
+                {"data_dir": resolved_data_dir},
+            )
+        )
     else:
-        actions.append({"icon": "🔄", "label": "检查待入库试卷", "prompt": "检查来源文件夹中的待入库试卷"})
+        actions.append(
+            script_action(
+                "refresh_sources",
+                "🔄",
+                "检查待入库试卷",
+                "检查来源文件夹中的待入库试卷",
+                [
+                    "python3",
+                    "skills/peter-zhou/scripts/runtime_config.py",
+                    "refresh",
+                    "--json",
+                ],
+            )
+        )
     if pending_reviews:
-        actions.append({"icon": "✅", "label": "审核待确认试卷", "prompt": "审核待确认试卷"})
+        actions.append(
+            subskill_action(
+                "review_pending_sources",
+                "✅",
+                "审核待确认试卷",
+                "审核待确认试卷",
+                "mistake-bank",
+                "review_pending_sources",
+                {"data_dir": resolved_data_dir},
+            )
+        )
     if overview["unmastered_wrong_count"]:
         actions.extend(
             [
-                {"icon": "📝", "label": "生成订正卷", "prompt": "按掌握度从低到高生成订正卷"},
-                {
-                    "icon": "⏱",
-                    "label": "今日 10 分钟复习",
-                    "prompt": "开始今日 10 分钟对话订正",
-                },
-                {"icon": "🧠", "label": "讲解一道错题", "prompt": "讲解一道优先级最高的错题"},
+                workflow_action(
+                    "generate_correction_paper",
+                    "📝",
+                    "生成订正卷",
+                    "按掌握度从低到高生成订正卷",
+                    "correction_paper",
+                ),
+                workflow_action(
+                    "start_chat_review",
+                    "⏱",
+                    "今日 10 分钟复习",
+                    "开始今日 10 分钟对话订正",
+                    "agent_chat_review",
+                ),
             ]
         )
+        if overview["correction_candidates"]:
+            wrong_question_id = overview["correction_candidates"][0]["wrong_question_id"]
+            actions.append(
+                workflow_action(
+                    "explain_priority_mistake",
+                    "🧠",
+                    "讲解一道错题",
+                    "讲解一道优先级最高的错题",
+                    "mistake_explanation",
+                    ["--wrong-question-id", wrong_question_id],
+                )
+            )
         if overview["weak_tags"]:
             weakest = overview["weak_tags"][0]
             actions.append(
-                {
-                    "icon": "🧩",
-                    "label": f"学习最弱知识点：{weakest['tag']}",
-                    "prompt": f"系统学习{weakest['subject']}的{weakest['tag']}",
-                }
+                subskill_action(
+                    "learn_weakest_topic",
+                    "🧩",
+                    f"学习最弱知识点：{weakest['tag']}",
+                    f"系统学习{weakest['subject']}的{weakest['tag']}",
+                    "knowledge-learning",
+                    "build_or_reuse_courseware",
+                    {
+                        "data_dir": resolved_data_dir,
+                        "subject": weakest["subject"],
+                        "system_topic": weakest["tag"],
+                    },
+                )
             )
     if pending_intake or not overview["recent_sources"]:
-        actions.append({"icon": "📷", "label": "识别新试卷", "prompt": "扫描并识别新试卷"})
+        actions.append(
+            subskill_action(
+                "recognize_new_sources",
+                "📷",
+                "识别新试卷",
+                "扫描并识别新试卷",
+                "recognition",
+                "refresh_and_process_sources",
+                {"data_dir": resolved_data_dir},
+            )
+        )
     if not profile_exists:
-        actions.append({"icon": "🪪", "label": "初始化学习档案", "prompt": "初始化我的学习档案"})
-    actions.append({"icon": "📊", "label": "查看完整统计", "prompt": "查看完整错题统计"})
+        actions.append(
+            script_action(
+                "initialize_learning_profile",
+                "🪪",
+                "初始化学习档案",
+                "初始化我的学习档案",
+                [
+                    "python3",
+                    "skills/peter-zhou/scripts/learning_profile.py",
+                    "interview-prompt",
+                    "--json",
+                ],
+            )
+        )
+    actions.append(
+        script_action(
+            "show_full_overview",
+            "📊",
+            "查看完整统计",
+            "查看完整错题统计",
+            [
+                "python3",
+                "skills/peter-zhou/scripts/knowledge_overview.py",
+                "overview",
+                "--data-dir",
+                resolved_data_dir,
+                "--json",
+            ],
+        )
+    )
     return actions[:6]
 
 
@@ -191,6 +362,7 @@ def build_dashboard(data_dir: Path, top_n: int) -> dict[str, Any]:
         "knowledge_modules": knowledge_modules,
         "links": dashboard_links(data_dir, overview),
         "actions": dashboard_actions(
+            data_dir,
             overview,
             pending_intake,
             pending_reviews,
@@ -344,7 +516,7 @@ def weak_tags_markup(overview: dict[str, Any]) -> str:
     return "".join(rows) or '<li class="empty-list">暂时没有薄弱知识点。</li>'
 
 
-def adventure_actions(dashboard: dict[str, Any]) -> list[dict[str, str]]:
+def adventure_actions(dashboard: dict[str, Any]) -> list[dict[str, Any]]:
     preferred = ("今日 10 分钟复习", "生成订正卷", "讲解一道错题", "学习最弱知识点")
     selected = [
         action
@@ -366,7 +538,9 @@ def adventure_markup(dashboard: dict[str, Any]) -> str:
             <li>
               <span class="quest-index">{index}</span>
               <span class="quest-copy"><strong>{action['icon']} {html.escape(action['label'])}</strong><small>由 Agent 执行并回写学习记录</small></span>
-              <button class="copy-command" type="button" data-copy-prompt="{html.escape(action['prompt'], quote=True)}">复制指令</button>
+              <button class="copy-command" type="button"
+                data-action-id="{html.escape(action['action_id'], quote=True)}"
+                data-copy-prompt="{html.escape(action['prompt'], quote=True)}">复制指令</button>
             </li>
             """
         )
@@ -455,7 +629,12 @@ def main() -> int:
         output_path = write_minecraft_dashboard(dashboard, args.minecraft_html)
         print(output_path)
     elif args.json:
-        print(json.dumps(dashboard, ensure_ascii=False))
+        print(
+            json.dumps(
+                {**dashboard, "markdown": render_dashboard_markdown(dashboard)},
+                ensure_ascii=False,
+            )
+        )
     else:
         print(render_dashboard_markdown(dashboard), end="")
     return 0

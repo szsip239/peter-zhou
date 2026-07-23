@@ -505,6 +505,17 @@ When real data is useful for development, a developer may manually pull a one-wa
 
 This operating model intentionally does not add a central database, bidirectional merge, production-data backup, or cross-host/local write lock. A pull should be initiated only when no runtime workflow is actively mutating data. Revisit this decision if a second runtime host or offline multi-writer requirement is introduced.
 
+## 2026-07-23 — Structured Dashboard actions and one-resume chat grading
+
+Dashboard routing and daily review should minimize Agent/script turns without moving
+judgment into Python. One Dashboard JSON call returns both student-facing Markdown
+and structured action execution data; natural-language prompts remain fallback only.
+For a displayed chat question, the Agent privately reads the script-owned grading
+context and submits `agent_chat_item_grading.v1` together with the student's answer
+in one resume. Scripts still create `AnswerSubmissionBundle`, normalize the grade,
+and apply exactly-once mastery updates. The historical two-resume path remains a
+compatibility contract for already-running installations.
+
 ## 2026-07-16 — One resumable workflow interface, unified answer evidence
 
 Normal Agent-driven operations use `workflow.py start/status/resume/list`. The

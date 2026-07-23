@@ -356,6 +356,33 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(completed["status"], "completed")
             self.assertTrue((data_dir / "practice-questions" / "math.json").is_file())
 
+    def test_empty_correction_selection_completes_without_agent_task(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir) / "data"
+
+            result = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "correction_paper",
+                "--now",
+                "2026-07-16T09:00:00+08:00",
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "completed")
+            self.assertIsNone(payload["next_action"])
+            self.assertEqual(
+                payload["result_summary"],
+                {
+                    "outcome": "no_op",
+                    "reason": "no_eligible_correction_questions",
+                    "selected_count": 0,
+                },
+            )
+
     def test_recognition_workflow_waits_for_agent_and_resumes_without_repeating_start(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -747,6 +774,95 @@ class WorkflowTests(unittest.TestCase):
         )
         return path
 
+    def chat_item_grading(
+        self, root: Path, task_id: str, *, correct: bool = True
+    ) -> Path:
+        path = root / f"{task_id}-inline-grading.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "schema_version": "agent_chat_item_grading.v1",
+                    "task_id": task_id,
+                    "is_correct": correct,
+                    "grading_notes": "回答正确。" if correct else "再检查加法。",
+                    "confidence": 0.99,
+                    "needs_review": False,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_agent_chat_review_grades_each_answer_with_one_resume(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_chat_review_data(root)
+            started = json.loads(
+                self.run_workflow(
+                    "start",
+                    "--data-dir",
+                    str(data_dir),
+                    "--kind",
+                    "agent_chat_review",
+                    "--now",
+                    "2026-07-16T11:00:00+08:00",
+                ).stdout
+            )
+            planned = json.loads(
+                self.run_workflow(
+                    "resume",
+                    "--data-dir",
+                    str(data_dir),
+                    "--workflow-id",
+                    started["workflow_id"],
+                    "--agent-output",
+                    str(self.transfer_candidate(root)),
+                    "--now",
+                    "2026-07-16T11:00:30+08:00",
+                ).stdout
+            )
+            context_path = Path(planned["next_action"]["agent_context_ref"])
+            private_context = json.loads(context_path.read_text(encoding="utf-8"))
+            self.assertEqual(private_context["tasks"][0]["expected_answer"], "7")
+            self.assertNotIn("expected_answer", json.dumps(planned["next_action"]["question"]))
+
+            payload = planned
+            for index, answer in enumerate(("7", "11", "15", "13"), start=1):
+                task_id = payload["next_action"]["question"]["task_id"]
+                resumed = self.run_workflow(
+                    "resume",
+                    "--data-dir",
+                    str(data_dir),
+                    "--workflow-id",
+                    started["workflow_id"],
+                    "--student-answer",
+                    answer,
+                    "--agent-output",
+                    str(self.chat_item_grading(root, task_id)),
+                    "--now",
+                    f"2026-07-16T11:0{index}:00+08:00",
+                )
+                self.assertEqual(resumed.returncode, 0, resumed.stderr)
+                payload = json.loads(resumed.stdout)
+
+            self.assertEqual(payload["status"], "completed")
+            metrics = json.loads(
+                self.run_workflow("metrics", "--data-dir", str(data_dir)).stdout
+            )
+            review = metrics["workflow_kinds"]["agent_chat_review"]
+            self.assertEqual(review["script_call_count"], 6)
+            self.assertEqual(review["agent_task_count"], 5)
+            self.assertEqual(review["steps"]["grading"]["agent_task_count"], 4)
+            outcomes_ref = next(
+                item["ref"]
+                for item in payload["artifacts"]
+                if item["kind"] == "review_summary"
+            )
+            summary = json.loads((data_dir / outcomes_ref).read_text(encoding="utf-8"))
+            self.assertEqual(summary["answered_count"], 4)
+            self.assertEqual(summary["correct_count"], 4)
+
     def test_agent_chat_review_runs_one_question_at_a_time_and_hides_answers(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -787,6 +903,18 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("计算 3 + 4", visible)
             self.assertNotIn('"expected_answer"', visible)
             self.assertNotIn('"solution_notes"', visible)
+
+            run_path = (
+                data_dir / "workflows" / start_payload["workflow_id"] / "run.json"
+            )
+            legacy_run = json.loads(run_path.read_text(encoding="utf-8"))
+            legacy_run["inputs"].pop("grading_context_path", None)
+            legacy_run["next_action"].pop("agent_context_ref", None)
+            legacy_run["next_action"].pop("agent_output_schema", None)
+            run_path.write_text(
+                json.dumps(legacy_run, ensure_ascii=False),
+                encoding="utf-8",
+            )
 
             submitted = self.run_workflow(
                 "resume",

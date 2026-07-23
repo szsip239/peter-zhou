@@ -86,6 +86,38 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertEqual(summary["manifest_count"], 1)
             self.assertEqual(summary["pending_intake_count"], 1)
 
+    def test_refresh_empty_source_completes_without_pending_agent_work(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_dir = root / "papers"
+            data_dir = root / "student-data"
+            config_path = root / "config.json"
+            source_dir.mkdir()
+            initialized = self.run_cli(
+                "init",
+                "--config",
+                str(config_path),
+                "--source-dir",
+                str(source_dir),
+                "--data-dir",
+                str(data_dir),
+                "--json",
+            )
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+
+            refreshed = self.run_cli(
+                "refresh",
+                "--config",
+                str(config_path),
+                "--json",
+            )
+
+            self.assertEqual(refreshed.returncode, 0, refreshed.stderr)
+            summary = json.loads(refreshed.stdout)
+            self.assertEqual(summary["manifest_count"], 0)
+            self.assertEqual(summary["pending_intake_count"], 0)
+            self.assertEqual(summary["manifest_paths"], [])
+
     def test_init_ssh_persists_adapter_settings_without_credentials(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

@@ -277,6 +277,29 @@ def record_agent_task_resumed(run: dict[str, Any], now: str) -> None:
     event["wait_ms"] = max(0, int((resumed_at - issued_at).total_seconds() * 1000))
 
 
+def record_inline_agent_task(
+    run: dict[str, Any],
+    *,
+    step: str,
+    at: str,
+    prompt_path: str | None = None,
+) -> None:
+    _require_step(step, "agent step")
+    metrics = ensure_workflow_metrics(run)
+    metrics["agent_tasks"].append(
+        {
+            "step": step,
+            "task_type": "text",
+            "issued_at": at,
+            "resumed_at": at,
+            "wait_ms": 0,
+            "prompt_bytes": _file_size(prompt_path),
+            "image_count": 0,
+            "image_bytes": 0,
+        }
+    )
+
+
 def record_script_call(
     run: dict[str, Any],
     *,
