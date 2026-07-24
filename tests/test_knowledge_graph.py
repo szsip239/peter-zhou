@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -779,6 +780,112 @@ class KnowledgeGraphTests(unittest.TestCase):
             )
             self.assertNotIn("knowledge_selection_ref", payload)
 
+    def test_courseware_preparation_invalidates_when_exercise_review_changes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            copied_skill = root / "skills" / "peter-zhou"
+            shutil.copytree(ROOT / "skills" / "peter-zhou", copied_skill)
+            copied_script = copied_skill / "scripts" / "knowledge_graph.py"
+            data_dir = root / "data"
+            mistake_dir = data_dir / "mistake-bank"
+            mistake_dir.mkdir(parents=True)
+            mistake_ids = [
+                "math-0013",
+                "math-0018",
+                "math-0019",
+                "math-0020",
+                "math-0030",
+                "math-0033",
+                "math-0034",
+                "math-0045",
+            ]
+            (mistake_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wrong_question_id": wrong_id,
+                            "subject": "math",
+                            "is_wrong": True,
+                            "confidence": 0.9,
+                            "original_question": f"fixture for {wrong_id}",
+                            "student_answer": "fixture answer",
+                            "simple_mistake_analysis": "fixture analysis",
+                        }
+                        for wrong_id in mistake_ids
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            command = [
+                sys.executable,
+                str(copied_script),
+                "prepare-courseware-inputs",
+                "--data-dir",
+                str(data_dir),
+                "--subject",
+                "math",
+                "--topic",
+                "complete-square",
+                "--json",
+            ]
+            first = subprocess.run(
+                command,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(first.returncode, 0, first.stderr)
+            first_payload = json.loads(first.stdout)
+
+            verification_path = (
+                copied_skill
+                / "references"
+                / "knowledge-graph"
+                / "overlays"
+                / "complete-square-exercise-verifications.json"
+            )
+            verification = json.loads(
+                verification_path.read_text(encoding="utf-8")
+            )
+            verification["verifications"][0]["verified_analysis"] += (
+                " Updated review."
+            )
+            verification_path.write_text(
+                json.dumps(verification),
+                encoding="utf-8",
+            )
+
+            repeated = subprocess.run(
+                command,
+                cwd=root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            repeated_payload = json.loads(repeated.stdout)
+            self.assertFalse(repeated_payload["reused"])
+            self.assertNotEqual(
+                repeated_payload["input_fingerprint"],
+                first_payload["input_fingerprint"],
+            )
+            exercise_pool = json.loads(
+                Path(repeated_payload["exercise_pool_ref"]).read_text(
+                    encoding="utf-8"
+                )
+            )
+            exercises_by_id = {
+                item["exercise_id"]: item for item in exercise_pool["exercises"]
+            }
+            self.assertTrue(
+                exercises_by_id[
+                    verification["verifications"][0]["exercise_id"]
+                ]["analysis"].endswith("Updated review.")
+            )
+
     def test_courseware_preparation_validates_agent_choice_and_returns_workflow_inputs(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -1386,6 +1493,81 @@ class KnowledgeGraphTests(unittest.TestCase):
                 all(task["linked_wrong_question_ids"] == ["math-0013"] for task in practice["student_tasks"])
             )
             self.assertTrue(all(item["expected_answer"] for item in practice["grading_key"]))
+
+    def test_practice_does_not_credit_unrelated_curated_mistake_evidence(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            selection = root / "selection.json"
+            selection.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "knowledge_subgraph_selection.v1",
+                        "topic_id": "math.fixture",
+                        "graph_version": "fixture-v1",
+                        "mode": "deep-learning",
+                        "wrong_question_id": "math-0001",
+                        "selected_node_ids": ["node-a", "node-b"],
+                        "wrong_question_mappings": [
+                            {
+                                "wrong_question_id": "math-0001",
+                                "knowledge_refs": [
+                                    {
+                                        "node_id": "node-a",
+                                        "role": "primary",
+                                        "rationale": "Only node A caused this mistake.",
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            exercise_pool = root / "exercise-pool.json"
+            exercise_pool.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "knowledge_exercise_pool.v1",
+                        "graph_version": "fixture-v1",
+                        "exercises": [
+                            {
+                                "exercise_id": f"exercise-{role}",
+                                "stem": f"{role} question",
+                                "answer": "answer",
+                                "analysis": "analysis",
+                                "linked_node_ids": ["node-b"],
+                                "review_status": "verified",
+                                "practice_role": role,
+                                "verification": {"status": "verified"},
+                            }
+                            for role in ("prerequisite", "core", "transfer")
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "select-practice",
+                    "--selection",
+                    str(selection),
+                    "--exercise-pool",
+                    str(exercise_pool),
+                    "--output",
+                    str(root / "practice.json"),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("has no linked wrong question", result.stderr)
 
     def test_build_context_consumes_source_backed_graph_and_verified_practice(self):
         with tempfile.TemporaryDirectory() as temp_dir:

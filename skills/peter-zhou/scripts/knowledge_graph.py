@@ -1237,7 +1237,7 @@ def select_practice(selection_path: Path, exercise_pool_path: Path, output: Path
             wrong_question_id = str(mapping.get("wrong_question_id", ""))
             if wrong_question_id and target_ids.intersection(ref_ids):
                 linked.append(wrong_question_id)
-        if not linked and selection.get("wrong_question_id"):
+        if not linked and not mappings and selection.get("wrong_question_id"):
             linked.append(str(selection["wrong_question_id"]))
         return sorted(set(linked))
 
@@ -1493,12 +1493,23 @@ claim `packaged_reviewed`.
     topic_slice_path = workspace / "topic-slice.json"
     exercise_pool_path = workspace / "exercise-pool.json"
     preparation_path = workspace / "preparation.json"
+    verification_path = (
+        None
+        if isinstance(package.get("verified_exercises"), list)
+        else OVERLAY_DIR / f"{topic}-exercise-verifications.json"
+    )
+    exercise_source_paths = (
+        []
+        if verification_path is None
+        else [PACKAGED_GRAPH_DIR / "exercises.json", verification_path]
+    )
     fingerprint = hashlib.sha256()
     for path in (
         SOURCE_MANIFEST,
         PACKAGED_GRAPH_DIR / "manifest.json",
         package_path,
         mistake_bank_path,
+        *exercise_source_paths,
     ):
         if not path.is_file():
             raise KnowledgeGraphError(f"missing courseware preparation input: {path}")
@@ -1546,7 +1557,7 @@ claim `packaged_reviewed`.
         if isinstance(package.get("verified_exercises"), list):
             build_topic_exercise_pool(package_path, exercise_pool_path)
         else:
-            verification_path = OVERLAY_DIR / f"{topic}-exercise-verifications.json"
+            assert verification_path is not None
             apply_exercise_verifications(
                 PACKAGED_GRAPH_DIR / "exercises.json",
                 verification_path,

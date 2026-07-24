@@ -175,7 +175,9 @@ Every detailed `ExplanationArtifact` should include `student_reasoning_reconstru
 - `why_it_looked_reasonable`: why that path may have felt plausible to the student
 - `missing_check`: the concrete check that would have caught the mistake
 
-Every detailed `ExplanationArtifact` should include `core_concept_analysis` before root-cause teaching. It helps the student stand in the examiner's position before solving the specific item:
+Every detailed `ExplanationArtifact` must include a complete `core_concept_analysis` before root-cause teaching. It helps the student stand in the examiner's position before solving the specific item:
+
+The validator still accepts a completely absent object when reading historical archived artifacts. New generation fills it before validation; a present but incomplete object is always rejected.
 
 - `core_knowledge_point`: the single core knowledge point being tested
 - `first_principle`: the invariant or first principle behind that point, phrased so it still works across problem variants

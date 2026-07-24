@@ -380,6 +380,21 @@ class ExplanationWorkflowTests(unittest.TestCase):
             self.assertNotEqual(cache_result.returncode, 0)
             self.assertIn("explanation quality", cache_result.stderr)
 
+    def test_cache_rejects_incomplete_core_concept_analysis(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistake_bank(root)
+            candidate_path = root / "incomplete-core-concept.json"
+            self.write_candidate(candidate_path)
+            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            del candidate["core_concept_analysis"]["first_principle"]
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+            cache_result = self.run_cache_artifact(data_dir, candidate_path)
+
+            self.assertNotEqual(cache_result.returncode, 0)
+            self.assertIn("core_concept_analysis.first_principle", cache_result.stderr)
+
     def test_cache_rejects_unverified_video_recommendations(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

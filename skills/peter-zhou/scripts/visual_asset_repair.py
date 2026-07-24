@@ -198,9 +198,14 @@ def load_records_by_store(data_dir: Path, subject: str | None) -> dict[Path, lis
     return stores
 
 
-def has_safe_asset_ref(record: dict[str, Any]) -> bool:
+def has_safe_asset_ref(record: dict[str, Any], data_dir: Path) -> bool:
     for asset in record.get("student_facing_assets") or []:
-        if isinstance(asset, dict) and isinstance(asset.get("asset_ref"), str) and asset["asset_ref"].strip():
+        if (
+            isinstance(asset, dict)
+            and isinstance(asset.get("asset_ref"), str)
+            and asset["asset_ref"].strip()
+            and (data_dir / asset["asset_ref"]).is_file()
+        ):
             return True
     return False
 
@@ -225,7 +230,7 @@ def audit(data_dir: Path, subject: str | None) -> dict[str, Any]:
             if record.get("question_kind") != "visual" or not record.get("is_wrong", True):
                 continue
             visual_records.append(record)
-            if not has_safe_asset_ref(record):
+            if not has_safe_asset_ref(record, data_dir):
                 missing_asset_refs.append(
                     {
                         "wrong_question_id": record["wrong_question_id"],

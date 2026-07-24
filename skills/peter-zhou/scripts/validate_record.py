@@ -753,6 +753,25 @@ def validate_student_reasoning_reconstruction(raw: Any) -> None:
     require_string(raw, "missing_check")
 
 
+def validate_core_concept_analysis(raw: Any) -> None:
+    if raw is None:
+        return
+    if not isinstance(raw, dict):
+        raise ValidationError("core_concept_analysis must be an object")
+    for field in [
+        "core_knowledge_point",
+        "first_principle",
+        "examiner_intent",
+        "why_this_question_tests_it",
+        "invariant_across_variants",
+        "extension_to_this_question",
+    ]:
+        try:
+            require_string(raw, field)
+        except ValidationError as exc:
+            raise ValidationError(f"core_concept_analysis.{field}: {exc}") from exc
+
+
 def validate_explanation_quality(record: dict[str, Any]) -> None:
     summary = require_string(record, "summary")
     systematic = require_string(record, "systematic_explanation")
@@ -787,6 +806,7 @@ def validate_explanation_artifact(raw: Any) -> None:
     validate_interactive_checks(record.get("interactive_checks"))
     validate_transfer_practice_questions(record.get("transfer_practice_questions"))
     validate_dynamic_visual_plan(record.get("dynamic_visual_plan"))
+    validate_core_concept_analysis(record.get("core_concept_analysis"))
     validate_student_reasoning_reconstruction(record.get("student_reasoning_reconstruction"))
     validate_explanation_quality(record)
     validate_teaching_illustrations(record.get("teaching_illustrations"))

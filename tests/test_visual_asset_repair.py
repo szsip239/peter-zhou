@@ -122,6 +122,26 @@ class VisualAssetRepairTests(unittest.TestCase):
             self.assertEqual(payload["missing_asset_refs"][0]["wrong_question_id"], "math-0001")
             self.assertEqual(payload["symbolic_formula_latex_missing"], ["math-0001"])
 
+    def test_audit_treats_a_missing_asset_file_as_no_safe_asset(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir, _ = self.prepare_data(Path(temp_dir))
+            store_path = data_dir / "mistake-bank" / "math.json"
+            records = json.loads(store_path.read_text(encoding="utf-8"))
+            records[0]["student_facing_assets"][0]["asset_ref"] = (
+                "student-assets/missing-geometry.png"
+            )
+            store_path.write_text(json.dumps(records), encoding="utf-8")
+
+            result = self.run_audit(data_dir)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["missing_asset_ref_count"], 1)
+            self.assertEqual(
+                payload["missing_asset_refs"][0]["wrong_question_id"],
+                "math-0001",
+            )
+
     def test_apply_crops_student_asset_and_updates_formula_latex(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
