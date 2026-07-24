@@ -388,7 +388,8 @@ class KnowledgeGraphTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             data_dir = root / "data"
-            mistake_bank = root / "math.json"
+            mistake_bank = data_dir / "mistake-bank" / "math.json"
+            mistake_bank.parent.mkdir(parents=True)
             mistake_ids = [
                 "math-0013", "math-0018", "math-0019", "math-0020",
                 "math-0030", "math-0033", "math-0034", "math-0045",
@@ -510,6 +511,31 @@ class KnowledgeGraphTests(unittest.TestCase):
                 for item in pool["exercises"]
             ))
 
+            prepared_runtime = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "runtime-demo",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(prepared_runtime.returncode, 0, prepared_runtime.stderr)
+            runtime_payload = json.loads(prepared_runtime.stdout)
+            self.assertEqual(runtime_payload["asset_origin"], "agent_generated")
+            self.assertEqual(
+                runtime_payload["resolution"], "agent_archive_fallback"
+            )
+
             package["title"] = "tampered after archival"
             package_path.write_text(
                 json.dumps(package, ensure_ascii=False, indent=2),
@@ -569,6 +595,458 @@ class KnowledgeGraphTests(unittest.TestCase):
             pool = json.loads(exercise_pool.read_text(encoding="utf-8"))
             self.assertEqual(len(pool["exercises"]), 3)
             self.assertTrue(all(item["review_status"] == "verified" for item in pool["exercises"]))
+
+    def test_prepares_packaged_courseware_inputs_and_stops_for_learning_unit_choice(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            mistake_dir = data_dir / "mistake-bank"
+            mistake_dir.mkdir(parents=True)
+            mistake_ids = [
+                "math-0013",
+                "math-0018",
+                "math-0019",
+                "math-0020",
+                "math-0030",
+                "math-0033",
+                "math-0034",
+                "math-0045",
+            ]
+            (mistake_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wrong_question_id": wrong_id,
+                            "subject": "math",
+                            "is_wrong": True,
+                            "confidence": 0.9,
+                            "original_question": f"fixture for {wrong_id}",
+                            "student_answer": "fixture answer",
+                            "simple_mistake_analysis": "fixture analysis",
+                        }
+                        for wrong_id in mistake_ids
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "complete-square",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(
+                payload["schema_version"],
+                "knowledge_courseware_preparation.v1",
+            )
+            self.assertEqual(payload["status"], "waiting_for_agent")
+            self.assertEqual(payload["asset_origin"], "packaged_reviewed")
+            self.assertEqual(
+                [
+                    unit["unit_id"]
+                    for unit in payload["candidate_packet"]["learning_units"]
+                ],
+                [
+                    "complete-square-core-structure",
+                    "complete-square-formula-strategy",
+                    "complete-square-square-properties",
+                ],
+            )
+            self.assertEqual(
+                {
+                    item["practice_role"]
+                    for item in payload["candidate_packet"]["exercise_roles"]
+                },
+                {"prerequisite", "core", "transfer"},
+            )
+            self.assertEqual(
+                payload["next_action"]["required_output_schema"],
+                "knowledge_courseware_preparation_choice.v1",
+            )
+            self.assertTrue(Path(payload["topic_slice_ref"]).is_file())
+            self.assertTrue(Path(payload["exercise_pool_ref"]).is_file())
+            self.assertIn(
+                "prepare-courseware-inputs",
+                payload["next_action"]["resume_command"],
+            )
+            artifact_mtimes = {
+                key: Path(payload[key]).stat().st_mtime_ns
+                for key in ("topic_slice_ref", "exercise_pool_ref", "preparation_ref")
+            }
+
+            repeated = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "complete-square",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            repeated_payload = json.loads(repeated.stdout)
+            self.assertTrue(repeated_payload["reused"])
+            self.assertEqual(
+                {
+                    key: Path(repeated_payload[key]).stat().st_mtime_ns
+                    for key in (
+                        "topic_slice_ref",
+                        "exercise_pool_ref",
+                        "preparation_ref",
+                    )
+                },
+                artifact_mtimes,
+            )
+
+    def test_courseware_preparation_returns_bootstrap_action_when_topic_package_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            mistake_dir = data_dir / "mistake-bank"
+            mistake_dir.mkdir(parents=True)
+            (mistake_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wrong_question_id": "math-0001",
+                            "subject": "math",
+                            "is_wrong": True,
+                            "original_question": "fixture",
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "missing-system-topic",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "bootstrap_required")
+            self.assertEqual(payload["asset_origin"], None)
+            self.assertEqual(
+                payload["next_action"]["required_output_schema"],
+                "knowledge_topic_overlay.v1",
+            )
+            self.assertTrue(
+                Path(payload["next_action"]["instructions_ref"]).is_file()
+            )
+            self.assertIn(
+                "--topic-candidate",
+                payload["next_action"]["resume_command"],
+            )
+            self.assertNotIn("knowledge_selection_ref", payload)
+
+    def test_courseware_preparation_validates_agent_choice_and_returns_workflow_inputs(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            mistake_dir = data_dir / "mistake-bank"
+            mistake_dir.mkdir(parents=True)
+            mistake_ids = [
+                "math-0013",
+                "math-0018",
+                "math-0019",
+                "math-0020",
+                "math-0030",
+                "math-0033",
+                "math-0034",
+                "math-0045",
+            ]
+            (mistake_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wrong_question_id": wrong_id,
+                            "subject": "math",
+                            "is_wrong": True,
+                            "confidence": 0.9,
+                            "original_question": f"fixture for {wrong_id}",
+                            "student_answer": "fixture answer",
+                            "simple_mistake_analysis": "fixture analysis",
+                        }
+                        for wrong_id in mistake_ids
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            prepared = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "complete-square",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            prepared_payload = json.loads(prepared.stdout)
+            choice_path = root / "choice.json"
+            choice_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "knowledge_courseware_preparation_choice.v1",
+                        "topic_id": prepared_payload["topic_id"],
+                        "learning_unit_id": "complete-square-core-structure",
+                        "wrong_question_ids": ["math-0013", "math-0018"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            finalized = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "complete-square",
+                    "--choice",
+                    str(choice_path),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertEqual(finalized.returncode, 0, finalized.stderr)
+            payload = json.loads(finalized.stdout)
+            self.assertEqual(payload["status"], "ready_for_workflow")
+            selection = json.loads(
+                Path(payload["knowledge_selection_ref"]).read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                [unit["unit_id"] for unit in selection["learning_units"]],
+                ["complete-square-core-structure"],
+            )
+            self.assertEqual(
+                {
+                    item["wrong_question_id"]
+                    for item in selection["wrong_question_mappings"]
+                },
+                {"math-0013", "math-0018"},
+            )
+            self.assertEqual(selection["asset_origin"], "packaged_reviewed")
+            self.assertEqual(
+                selection["verification_status"], "packaged_reviewed"
+            )
+            self.assertIn(
+                "references/knowledge-graph/overlays/complete-square.json",
+                selection["source_refs"],
+            )
+            practice = json.loads(
+                Path(payload["knowledge_practice_ref"]).read_text(encoding="utf-8")
+            )
+            self.assertEqual(len(practice["student_tasks"]), 3)
+            self.assertEqual(
+                payload["next_action"]["workflow_kind"],
+                "knowledge_courseware",
+            )
+            argv = payload["next_action"]["argv"]
+            self.assertIn("--knowledge-selection", argv)
+            self.assertIn("--knowledge-practice", argv)
+            self.assertEqual(argv.count("--wrong-question-id"), 2)
+            workflow = subprocess.run(
+                argv,
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(workflow.returncode, 0, workflow.stderr)
+            workflow_payload = json.loads(workflow.stdout)
+            self.assertEqual(workflow_payload["status"], "waiting_for_agent")
+            self.assertEqual(
+                workflow_payload["next_action"]["required_output_schema"],
+                "graph_teaching_draft.v1",
+            )
+            artifact_mtimes = {
+                key: Path(payload[key]).stat().st_mtime_ns
+                for key in (
+                    "knowledge_selection_ref",
+                    "knowledge_practice_ref",
+                    "preparation_ref",
+                )
+            }
+            repeated = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "complete-square",
+                    "--choice",
+                    str(choice_path),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            repeated_payload = json.loads(repeated.stdout)
+            self.assertTrue(repeated_payload["reused"])
+            self.assertEqual(
+                {
+                    key: Path(repeated_payload[key]).stat().st_mtime_ns
+                    for key in (
+                        "knowledge_selection_ref",
+                        "knowledge_practice_ref",
+                        "preparation_ref",
+                    )
+                },
+                artifact_mtimes,
+            )
+
+    def test_courseware_preparation_rejects_an_unknown_learning_unit_without_losing_state(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            mistake_dir = data_dir / "mistake-bank"
+            mistake_dir.mkdir(parents=True)
+            (mistake_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "wrong_question_id": wrong_id,
+                            "subject": "math",
+                            "is_wrong": True,
+                            "original_question": f"fixture for {wrong_id}",
+                        }
+                        for wrong_id in [
+                            "math-0011",
+                            "math-0025",
+                            "math-0038",
+                        ]
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            prepared = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "power-equals-one",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            prepared_payload = json.loads(prepared.stdout)
+            choice = root / "invalid-choice.json"
+            choice.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "knowledge_courseware_preparation_choice.v1",
+                        "topic_id": prepared_payload["topic_id"],
+                        "learning_unit_id": "invented-unit",
+                        "wrong_question_ids": ["math-0011"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            rejected = subprocess.run(
+                [
+                    sys.executable,
+                    str(KNOWLEDGE_GRAPH),
+                    "prepare-courseware-inputs",
+                    "--data-dir",
+                    str(data_dir),
+                    "--subject",
+                    "math",
+                    "--topic",
+                    "power-equals-one",
+                    "--choice",
+                    str(choice),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("unknown learning_unit_id", rejected.stderr)
+            durable = json.loads(
+                Path(prepared_payload["preparation_ref"]).read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(durable["status"], "waiting_for_agent")
+            self.assertNotIn("knowledge_selection_ref", durable)
 
     def test_applies_topic_knowledge_refs_without_replacing_legacy_tags(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1301,6 +1779,15 @@ class KnowledgeGraphTests(unittest.TestCase):
                 metadata["lesson_blueprint_schema"],
                 "graph_lesson_blueprint.v1",
             )
+            self.assertEqual(
+                metadata["knowledge_source"]["asset_origin"],
+                "packaged_reviewed",
+            )
+            self.assertEqual(
+                metadata["knowledge_source"]["verification_status"],
+                "packaged_reviewed",
+            )
+            self.assertTrue(metadata["knowledge_source"]["source_refs"])
             validation = subprocess.run(
                 [
                     sys.executable,

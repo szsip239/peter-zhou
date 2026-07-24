@@ -4631,11 +4631,16 @@ def render_courseware_page(data_dir: Path, context_path: Path) -> dict[str, Any]
     }
     blueprint = context["lesson_blueprint"]
     metadata["lesson_blueprint_schema"] = blueprint["schema_version"]
+    graph_selection = context["knowledge_graph_selection"]
     metadata["knowledge_source"] = {
         "topic_id": blueprint["topic_id"],
+        "topic_key": graph_selection.get("topic_key", ""),
         "graph_version": blueprint["graph_version"],
         "active_learning_unit_id": blueprint["active_learning_unit"]["unit_id"],
         "teaching_translation": blueprint["generated_by"],
+        "asset_origin": graph_selection.get("asset_origin", ""),
+        "verification_status": graph_selection.get("verification_status", ""),
+        "source_refs": graph_selection.get("source_refs", []),
     }
     metadata["visible_evidence_wrong_question_ids"] = context["anchor_wrong_question_ids"]
     metadata_path = html_path.parent / "courseware-metadata.json"

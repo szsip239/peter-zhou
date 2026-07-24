@@ -273,6 +273,19 @@ python3 skills/peter-zhou/scripts/workflow.py start \
 
 “今日 10 分钟复习”在问题展示时提供仅供 Agent 读取的评分依据。学生回答后，Agent 用 `agent_chat_item_grading.v1` 与答案一起执行一次 `resume`，脚本仍通过统一答题提交和计分通道落库；旧的答案提交、再单独批改路径继续兼容。
 
+系统知识课程先用一个命令准备图谱、错题证据与分层练习：
+
+```bash
+python3 skills/peter-zhou/scripts/knowledge_graph.py \
+  prepare-courseware-inputs \
+  --data-dir data \
+  --subject math \
+  --topic complete-square \
+  --json
+```
+
+命令只返回一个结构化 `next_action`。Agent 按要求补充主题包或选择一个学习单元后，使用返回的 `resume_argv` 继续；脚本负责校验、复用中间产物，并给出准确的 `knowledge_courseware` 工作流命令。正常流程无需逐个调用图谱审计、切片和练习选择子命令。
+
 ## 数据与安全边界
 
 所有学生数据默认保存在运行主机的 `~/.peter-zhou/data/`。仓库内 `data/` 同样被 Git 忽略，适合显式选择为已有数据目录。
@@ -288,6 +301,7 @@ data/
 ├── practice-questions/         # 可持久化举一反三题
 ├── correction-papers/          # PDF / HTML 订正卷
 ├── answer-submissions/         # 提交、处理与失败记录
+├── knowledge-preparations/     # 可恢复的课程前置选择与图谱切片
 ├── knowledge-modules/          # 系统知识课程
 └── workflows/                  # 可恢复工作流状态
 ```

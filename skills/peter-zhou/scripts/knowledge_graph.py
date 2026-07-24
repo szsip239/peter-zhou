@@ -7,13 +7,14 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import sys
 import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from json_store import atomic_write_json
+from json_store import atomic_write_json, atomic_write_text
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1132,7 +1133,11 @@ def select_subgraph(
     selection = {
         "schema_version": "knowledge_subgraph_selection.v1",
         "topic_id": topic_slice["topic_id"],
+        "topic_key": topic_slice.get("topic_key", ""),
         "graph_version": topic_slice["graph_version"],
+        "asset_origin": topic_slice.get("asset_origin", ""),
+        "verification_status": topic_slice.get("verification_status", ""),
+        "source_refs": topic_slice.get("source_refs", []),
         "mode": mode,
         "wrong_question_id": wrong_question_id,
         "selected_node_ids": sorted(selected_node_ids),
@@ -1395,6 +1400,375 @@ def build_topic_exercise_pool(topic_package_path: Path, output: Path) -> dict[st
     }
 
 
+def prepare_courseware_inputs(
+    data_dir: Path,
+    subject: str,
+    topic: str,
+    choice_path: Path | None = None,
+    topic_candidate_path: Path | None = None,
+) -> dict[str, Any]:
+    if not re.fullmatch(r"[a-z]+", subject):
+        raise KnowledgeGraphError("subject must be a lowercase slug")
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", topic):
+        raise KnowledgeGraphError("topic must be a lowercase slug")
+    audit = audit_source_assets()
+    seed = validate_seed(PACKAGED_GRAPH_DIR)
+    mistake_bank_path = data_dir / "mistake-bank" / f"{subject}.json"
+    workspace = data_dir / "knowledge-preparations" / subject / topic
+    workspace.mkdir(parents=True, exist_ok=True)
+    packaged_path = OVERLAY_DIR / f"{topic}.json"
+    agent_path = data_dir / "knowledge-assets" / "topics" / topic / "package.json"
+    if topic_candidate_path is not None:
+        archive_agent_topic(
+            data_dir,
+            topic_candidate_path,
+            mistake_bank_path,
+        )
+    if not packaged_path.is_file() and not agent_path.is_file():
+        candidate_path = workspace / "agent-topic-candidate.json"
+        prompt_path = workspace / "bootstrap-topic-package.md"
+        atomic_write_text(
+            prompt_path,
+            f"""# Peter Zhou Knowledge Topic Bootstrap
+
+Create one `knowledge_topic_overlay.v1` candidate for `{subject}/{topic}`.
+Use the packaged graph and the listed mistake-bank evidence. The candidate must use
+`asset_origin="agent_generated"`, `verification_status="agent_verified"`, one or
+more coherent learning units, reviewed graph mappings, provenance fields, and
+exactly three verified exercises with prerequisite/core/transfer roles. Do not
+claim `packaged_reviewed`.
+""",
+        )
+        resume_argv = [
+            "python3",
+            "skills/peter-zhou/scripts/knowledge_graph.py",
+            "prepare-courseware-inputs",
+            "--data-dir",
+            str(data_dir),
+            "--subject",
+            subject,
+            "--topic",
+            topic,
+            "--topic-candidate",
+            str(candidate_path),
+            "--json",
+        ]
+        payload = {
+            "schema_version": "knowledge_courseware_preparation.v1",
+            "status": "bootstrap_required",
+            "subject": subject,
+            "topic": topic,
+            "asset_origin": None,
+            "verification_status": None,
+            "reused": False,
+            "source_contracts": {
+                "audit_schema": audit["schema_version"],
+                "seed_schema": seed["schema_version"],
+                "graph_version": seed["graph_version"],
+            },
+            "next_action": {
+                "kind": "agent_task",
+                "required_output_schema": TOPIC_OVERLAY_SCHEMA,
+                "instructions_ref": str(prompt_path),
+                "input_refs": [
+                    str(PACKAGED_GRAPH_DIR / "graph.json"),
+                    str(mistake_bank_path),
+                ],
+                "output_ref": str(candidate_path),
+                "resume_argv": resume_argv,
+                "resume_command": shlex.join(resume_argv),
+            },
+        }
+        preparation_path = workspace / "preparation.json"
+        payload["preparation_ref"] = str(preparation_path)
+        write_stable_json(preparation_path, payload)
+        return payload
+    resolved = resolve_topic_package(topic, data_dir)
+    package_path = Path(resolved["package_path"])
+    package = load_json_file(package_path, "resolved topic package")
+    if package.get("subject") != subject:
+        raise KnowledgeGraphError(
+            f"topic package subject {package.get('subject')} does not match {subject}"
+        )
+    topic_slice_path = workspace / "topic-slice.json"
+    exercise_pool_path = workspace / "exercise-pool.json"
+    preparation_path = workspace / "preparation.json"
+    fingerprint = hashlib.sha256()
+    for path in (
+        SOURCE_MANIFEST,
+        PACKAGED_GRAPH_DIR / "manifest.json",
+        package_path,
+        mistake_bank_path,
+    ):
+        if not path.is_file():
+            raise KnowledgeGraphError(f"missing courseware preparation input: {path}")
+        fingerprint.update(path.read_bytes())
+    input_fingerprint = fingerprint.hexdigest()
+    reuse_prepared_artifacts = False
+    if preparation_path.is_file():
+        existing = load_json_file(
+            preparation_path, "courseware preparation"
+        )
+        if (
+            existing.get("schema_version")
+            == "knowledge_courseware_preparation.v1"
+            and existing.get("input_fingerprint") == input_fingerprint
+            and Path(str(existing.get("topic_slice_ref", ""))).is_file()
+            and Path(str(existing.get("exercise_pool_ref", ""))).is_file()
+        ):
+            if choice_path is None:
+                reused = dict(existing)
+                reused["reused"] = True
+                return reused
+            choice_fingerprint = hashlib.sha256(choice_path.read_bytes()).hexdigest()
+            if (
+                existing.get("status") == "ready_for_workflow"
+                and existing.get("choice_fingerprint") == choice_fingerprint
+                and Path(
+                    str(existing.get("knowledge_selection_ref", ""))
+                ).is_file()
+                and Path(
+                    str(existing.get("knowledge_practice_ref", ""))
+                ).is_file()
+            ):
+                reused = dict(existing)
+                reused["reused"] = True
+                return reused
+            reuse_prepared_artifacts = True
+    if not reuse_prepared_artifacts:
+        build_topic_slice(
+            topic,
+            mistake_bank_path,
+            topic_slice_path,
+            data_dir=data_dir,
+            topic_package_path=package_path,
+        )
+        if isinstance(package.get("verified_exercises"), list):
+            build_topic_exercise_pool(package_path, exercise_pool_path)
+        else:
+            verification_path = OVERLAY_DIR / f"{topic}-exercise-verifications.json"
+            apply_exercise_verifications(
+                PACKAGED_GRAPH_DIR / "exercises.json",
+                verification_path,
+                exercise_pool_path,
+            )
+
+    topic_slice = load_json_file(topic_slice_path, "prepared topic slice")
+    exercise_pool = load_json_file(exercise_pool_path, "prepared exercise pool")
+    records = {
+        str(record.get("wrong_question_id")): record
+        for record in load_json_list(mistake_bank_path, "mistake bank")
+        if isinstance(record, dict) and record.get("wrong_question_id")
+    }
+    evidence_candidates = []
+    for mapping in topic_slice["wrong_question_mappings"]:
+        wrong_id = str(mapping["wrong_question_id"])
+        record = records.get(wrong_id, {})
+        evidence_candidates.append(
+            {
+                "wrong_question_id": wrong_id,
+                "confidence": record.get("confidence"),
+                "original_question": record.get("original_question", ""),
+                "student_answer": record.get("student_answer", ""),
+                "simple_mistake_analysis": record.get(
+                    "simple_mistake_analysis", ""
+                ),
+                "knowledge_refs": mapping["knowledge_refs"],
+            }
+        )
+    choice_ref = workspace / "choice.json"
+    resume_argv = [
+        "python3",
+        "skills/peter-zhou/scripts/knowledge_graph.py",
+        "prepare-courseware-inputs",
+        "--data-dir",
+        str(data_dir),
+        "--subject",
+        subject,
+        "--topic",
+        topic,
+        "--choice",
+        str(choice_ref),
+        "--json",
+    ]
+    payload = {
+        "schema_version": "knowledge_courseware_preparation.v1",
+        "status": "waiting_for_agent",
+        "subject": subject,
+        "topic": topic,
+        "topic_id": topic_slice["topic_id"],
+        "asset_origin": resolved["asset_origin"],
+        "verification_status": resolved["verification_status"],
+        "resolution": resolved["resolution"],
+        "reused": False,
+        "input_fingerprint": input_fingerprint,
+        "source_contracts": {
+            "audit_schema": audit["schema_version"],
+            "seed_schema": seed["schema_version"],
+            "graph_version": seed["graph_version"],
+        },
+        "topic_package_ref": str(package_path),
+        "topic_slice_ref": str(topic_slice_path),
+        "exercise_pool_ref": str(exercise_pool_path),
+        "candidate_packet": {
+            "learning_units": topic_slice["learning_units"],
+            "evidence_candidates": evidence_candidates,
+            "exercise_roles": [
+                {
+                    "exercise_id": item["exercise_id"],
+                    "practice_role": item["practice_role"],
+                    "linked_node_ids": item["linked_node_ids"],
+                    "difficulty": item.get("difficulty"),
+                }
+                for item in exercise_pool["exercises"]
+                if item.get("review_status") == "verified"
+                and item.get("practice_role")
+            ],
+        },
+        "next_action": {
+            "kind": "agent_task",
+            "required_output_schema": "knowledge_courseware_preparation_choice.v1",
+            "input_refs": [str(topic_slice_path), str(exercise_pool_path)],
+            "output_ref": str(choice_ref),
+            "resume_argv": resume_argv,
+            "resume_command": shlex.join(resume_argv),
+        },
+    }
+    if choice_path is not None:
+        choice = load_json_file(
+            choice_path, "knowledge courseware preparation choice"
+        )
+        if (
+            choice.get("schema_version")
+            != "knowledge_courseware_preparation_choice.v1"
+        ):
+            raise KnowledgeGraphError(
+                "courseware preparation choice must use "
+                "knowledge_courseware_preparation_choice.v1"
+            )
+        if choice.get("topic_id") != topic_slice["topic_id"]:
+            raise KnowledgeGraphError(
+                "courseware preparation choice topic_id does not match"
+            )
+        learning_unit_id = require_string(
+            choice, "learning_unit_id", "courseware preparation choice"
+        )
+        selected_unit = next(
+            (
+                unit
+                for unit in topic_slice["learning_units"]
+                if unit.get("unit_id") == learning_unit_id
+            ),
+            None,
+        )
+        if selected_unit is None:
+            raise KnowledgeGraphError(
+                f"unknown learning_unit_id: {learning_unit_id}"
+            )
+        wrong_question_ids = choice.get("wrong_question_ids")
+        if (
+            not isinstance(wrong_question_ids, list)
+            or not wrong_question_ids
+            or any(
+                not isinstance(wrong_id, str) or not wrong_id
+                for wrong_id in wrong_question_ids
+            )
+            or len(set(wrong_question_ids)) != len(wrong_question_ids)
+        ):
+            raise KnowledgeGraphError(
+                "courseware preparation choice wrong_question_ids must be "
+                "a non-empty unique string list"
+            )
+        mapping_by_id = {
+            str(mapping["wrong_question_id"]): mapping
+            for mapping in topic_slice["wrong_question_mappings"]
+        }
+        unknown_wrong_ids = sorted(set(wrong_question_ids) - set(mapping_by_id))
+        if unknown_wrong_ids:
+            raise KnowledgeGraphError(
+                "courseware preparation choice contains unmapped wrong questions: "
+                + ", ".join(unknown_wrong_ids)
+            )
+        target_node_ids = set(selected_unit["target_node_ids"])
+        unrelated_wrong_ids = sorted(
+            wrong_id
+            for wrong_id in wrong_question_ids
+            if not target_node_ids.intersection(
+                str(ref.get("node_id", ""))
+                for ref in mapping_by_id[wrong_id]["knowledge_refs"]
+                if isinstance(ref, dict)
+            )
+        )
+        if unrelated_wrong_ids:
+            raise KnowledgeGraphError(
+                "selected evidence does not support the learning unit: "
+                + ", ".join(unrelated_wrong_ids)
+            )
+
+        selection_path = workspace / "selection.json"
+        practice_path = workspace / "practice.json"
+        select_subgraph(
+            topic_slice_path,
+            wrong_question_ids[0],
+            "deep-learning",
+            selection_path,
+        )
+        selection = load_json_file(selection_path, "knowledge selection")
+        selection["learning_units"] = [selected_unit]
+        selection["wrong_question_mappings"] = [
+            mapping_by_id[wrong_id] for wrong_id in wrong_question_ids
+        ]
+        selection["selected_learning_unit_id"] = learning_unit_id
+        write_stable_json(selection_path, selection)
+        select_practice(selection_path, exercise_pool_path, practice_path)
+
+        workflow_argv = [
+            "python3",
+            "skills/peter-zhou/scripts/workflow.py",
+            "start",
+            "--data-dir",
+            str(data_dir),
+            "--kind",
+            "knowledge_courseware",
+            "--subject",
+            subject,
+            "--system-topic",
+            str(topic_slice["title"]),
+        ]
+        for wrong_id in wrong_question_ids:
+            workflow_argv.extend(["--wrong-question-id", wrong_id])
+        workflow_argv.extend(
+            [
+                "--knowledge-selection",
+                str(selection_path),
+                "--knowledge-practice",
+                str(practice_path),
+                "--json",
+            ]
+        )
+        payload.update(
+            {
+                "status": "ready_for_workflow",
+                "choice_fingerprint": hashlib.sha256(
+                    choice_path.read_bytes()
+                ).hexdigest(),
+                "selected_learning_unit_id": learning_unit_id,
+                "selected_wrong_question_ids": wrong_question_ids,
+                "knowledge_selection_ref": str(selection_path),
+                "knowledge_practice_ref": str(practice_path),
+                "next_action": {
+                    "kind": "workflow_start",
+                    "workflow_kind": "knowledge_courseware",
+                    "argv": workflow_argv,
+                    "command": shlex.join(workflow_argv),
+                },
+            }
+        )
+    payload["preparation_ref"] = str(preparation_path)
+    write_stable_json(preparation_path, payload)
+    return payload
+
+
 def archive_agent_topic(
     data_dir: Path,
     candidate_path: Path,
@@ -1601,6 +1975,16 @@ def build_parser() -> argparse.ArgumentParser:
     topic_exercises.add_argument("--topic-package", required=True, type=Path)
     topic_exercises.add_argument("--output", required=True, type=Path)
     topic_exercises.add_argument("--json", action="store_true")
+    prepare = subparsers.add_parser(
+        "prepare-courseware-inputs",
+        help="prepare deterministic graph inputs up to the Agent learning-unit choice",
+    )
+    prepare.add_argument("--data-dir", required=True, type=Path)
+    prepare.add_argument("--subject", required=True)
+    prepare.add_argument("--topic", required=True)
+    prepare.add_argument("--choice", type=Path)
+    prepare.add_argument("--topic-candidate", type=Path)
+    prepare.add_argument("--json", action="store_true")
     apply_mappings = subparsers.add_parser(
         "apply-topic-mappings",
         help="atomically apply reviewed topic knowledge refs to a mistake bank",
@@ -1674,6 +2058,17 @@ def main() -> int:
             payload = {
                 "command": args.command,
                 **build_topic_exercise_pool(args.topic_package, args.output),
+            }
+        elif args.command == "prepare-courseware-inputs":
+            payload = {
+                "command": args.command,
+                **prepare_courseware_inputs(
+                    args.data_dir,
+                    args.subject,
+                    args.topic,
+                    args.choice,
+                    args.topic_candidate,
+                ),
             }
         elif args.command == "apply-topic-mappings":
             payload = {
