@@ -1,6 +1,6 @@
 ---
 name: peter-zhou
-description: Student-facing wrong-question super-teacher navigator for scanned/photo/PDF student papers. Use when the user starts Peter Zhou, asks for learning status or next actions, recognizes wrong questions, stores a mistake bank, explains mistakes, generates or prints correction practice, grades returned papers, learns a knowledge point, or reports a Peter Zhou problem from an installed user host.
+description: Student-facing wrong-question super-teacher navigator for scanned/photo/PDF student papers. Use when the user starts Peter Zhou, asks for learning status or next actions, recognizes wrong questions, stores a mistake bank, explains mistakes, generates or prints correction practice, grades returned papers, learns a knowledge point, displays learning assets on a television, or reports a Peter Zhou problem from an installed user host.
 ---
 
 # Peter Zhou
@@ -16,6 +16,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 - `correction-practice/` — generate printable correction papers and record returned-paper grading results.
 - `knowledge-learning/` — create reusable first-principles HTML learning pages for weak knowledge tags.
 - `overview/` — compute progress, mastery, weak-tag, and recent-activity reports.
+- `tv-display/` — project a validated Dashboard, ExplanationPage, or KnowledgeModule through Home Hub; use the old native/browser path only for explicit rollback.
 - `references/issue-reporting.md` — report confirmed product defects or feature requests from an installed user host to the project Issue tracker.
 
 ## Rules
@@ -32,7 +33,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 
 1. For a general “开始使用 Peter Zhou”, “查看状态”, “我的进度”, or “今天做什么” request, resolve `<data-dir>` from `scripts/runtime_config.py show --json`, run `scripts/chat_dashboard.py --data-dir <data-dir> --top-n 3 --json`, send its `markdown` field as the main chat response, and retain its `actions` for routing. If the config is missing, complete First Install first.
 2. Let the user回复编号 or directly state an operation from the dashboard. Resolve the numbered item against the current Dashboard JSON and execute its structured `execution` contract; use `prompt` only as fallback, never as shell text. For “今日 10 分钟复习”, show only `next_action.question`, privately read `agent_context_ref`, grade the student's answer, and resume once with both `--student-answer` and an `agent_chat_item_grading.v1` file.
-3. When the user already asks for a specific operation such as “生成数学订正卷” or “打印这份试卷”, skip the dashboard and直接路由 to that subskill.
+3. When the user already asks for a specific operation such as “生成数学订正卷”, “打印这份试卷”, or “投到电视”, skip the dashboard and直接路由 to that subskill.
 4. Read that subskill's `SKILL.md` and load only the schemas, prompts, scripts, or templates needed for the request.
 5. Use `scripts/workflow.py start/status/resume/list` for normal recognition, grading, explanation, knowledge-courseware, correction-paper, and Agent-chat paths. Read only the returned `next_action`; compatibility CLIs are for diagnosis or repair. Use the read-only `metrics` command only for performance diagnosis.
 6. Run `scripts/doctor.py --workflow <kind> --json` before a workflow when checking local capabilities; it is read-only and must not auto-install dependencies.
