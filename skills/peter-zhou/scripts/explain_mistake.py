@@ -43,6 +43,17 @@ ASSET_LABELS = {
     "teaching_illustration": "小黑插图",
     "html_page": "讲解页面",
 }
+SUBJECT_LABELS = {
+    "math": "数学",
+    "physics": "物理",
+    "chemistry": "化学",
+    "biology": "生物",
+    "english": "英语",
+    "chinese": "语文",
+    "history": "历史",
+    "politics": "道法",
+    "geography": "地理",
+}
 
 
 def mistake_store_paths(data_dir: Path) -> list[Path]:
@@ -68,67 +79,173 @@ def crop_image_path(data_dir: Path, raw_mistake: dict[str, Any]) -> Path:
     return path
 
 
+def explanation_input_refs(data_dir: Path, wrong_question_id: str) -> list[str]:
+    raw_mistake = load_raw_mistake(data_dir, wrong_question_id)
+    return [str(crop_image_path(data_dir, raw_mistake).resolve())]
+
+
+def explanation_evidence(raw_mistake: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "evidence_schema": "explanation_evidence.v1",
+        "wrong_question_id": raw_mistake["wrong_question_id"],
+        "subject": raw_mistake["subject"],
+        "question_kind": raw_mistake.get("question_kind", "text"),
+        "context_text": raw_mistake.get("context_text", ""),
+        "original_question": raw_mistake.get("original_question", ""),
+        "text_marks": raw_mistake.get("text_marks") or [],
+        "formula_latex": raw_mistake.get("formula_latex") or [],
+        "student_facing_assets": [
+            {
+                key: asset.get(key)
+                for key in ("asset_type", "title", "content")
+                if asset.get(key) not in (None, "")
+            }
+            for asset in raw_mistake.get("student_facing_assets") or []
+            if isinstance(asset, dict)
+        ],
+        "student_answer": raw_mistake.get("student_answer", ""),
+        "correct_answer": raw_mistake.get("correct_answer", ""),
+        "simple_mistake_analysis": raw_mistake.get(
+            "simple_mistake_analysis", ""
+        ),
+        "solution_outline": raw_mistake.get("solution_outline", ""),
+        "knowledge_tags": [
+            {
+                key: tag.get(key)
+                for key in ("tag", "subject", "confidence")
+                if tag.get(key) not in (None, "")
+            }
+            for tag in raw_mistake.get("knowledge_tags") or []
+            if isinstance(tag, dict)
+        ],
+        "recognition_confidence": raw_mistake.get("confidence"),
+    }
+
+
 def build_explanation_prompt(data_dir: Path, wrong_question_id: str) -> str:
     raw_mistake = load_raw_mistake(data_dir, wrong_question_id)
     crop_path = crop_image_path(data_dir, raw_mistake)
-    required_sections = "\n".join(f"- {section}" for section in sorted(EXPLANATION_SECTIONS))
+    evidence = explanation_evidence(raw_mistake)
     return f"""# Peter Zhou Explanation Prompt
 
-Use model-native vision to re-read the wrong-question crop, then compare that visual interpretation with the stored RawMistakeRecord.
+Use model-native vision to re-read the attached wrong-question crop, then compare
+that visual interpretation with the script-projected ExplanationEvidence.
 
 wrong_question_id: {raw_mistake['wrong_question_id']}
 subject: {raw_mistake['subject']}
-paper_id: {raw_mistake['paper_id']}
 crop_image_path: {crop_path}
 
-RawMistakeRecord:
+ExplanationEvidence:
 
 ```json
-{json.dumps(raw_mistake, ensure_ascii=False, indent=2)}
+{json.dumps(evidence, ensure_ascii=False, indent=2)}
 ```
 
-Return a structured explanation candidate JSON object with:
+Return JSON only using this compact contract:
 
-- summary
-- systematic_explanation
-- sections object containing exactly these teaching sections:
-{required_sections}
-- core_concept_analysis object. Explain the examiner's intent before explaining this exact item. Include:
-  - core_knowledge_point: the single core knowledge point being tested.
-  - first_principle: the invariant or first principle behind this knowledge point, phrased so it still works across problem variants.
-  - examiner_intent: what the question setter wants to distinguish or diagnose.
-  - why_this_question_tests_it: why this item is a good test of that core point.
-  - invariant_across_variants: how to recognize the same underlying idea when the surface form changes.
-  - extension_to_this_question: how the core point extends into this concrete wrong question.
-- student_reasoning_reconstruction object. Reconstruct the student's likely wrong solving path from the student's answer and visible work, not just the final error. Include:
-  - likely_steps array: what the student probably did step by step before writing the wrong answer.
-  - misapplied_rule: the mistaken rule, shortcut, memory, or reading strategy the student seems to have used.
-  - why_it_looked_reasonable: why that wrong path may have felt plausible to the student at the time.
-  - missing_check: the concrete check or question that would have caught the error.
-- teaching_sequence array for dynamic-demo scaffolding. Each item must include step_id, title, goal, teacher_explanation, student_action, reveal. This is source material for animation or fallback, not a long standalone explanation when a dynamic visual exists.
-- interactive_checks array for low-cost self-checks. Each item must include check_id, check_kind, question, expected_answer, feedback. These checks diagnose understanding; they are not the "练一下" practice questions.
-- transfer_practice_questions array with 2-3 real 举一反三 questions. These must be new concrete questions, not questions about the original mistake. Each item must include question, expected_answer, solution_notes, difficulty_tier. Vary the surface form while preserving the core knowledge point.
-- dynamic_visual_plan object or null. Include a plan only when staged geometry/physics/process visualization would help. This is a plan only; do not generate animation assets in the default explanation.
-- teaching_illustrations array with one default original Xiaohei-style multi-panel teaching comic plan:
-  - root_cause_portrait linked to root_cause: Xiaohei represents the student/current wrong thinking and shows the exact error.
-  It must include purpose, linked_section, style="xiaohei", structure_type, core_idea, prompt, alt_text, image_ref=null, needs_review=false.
-  The plan must ask for a 16:9 comic/storyboard, not a single mascot scene or a side-caption illustration. It should use 2-4 small scenes,
-  several Xiaohei actions, orange arrows/paths, and short Chinese labels inside the image so the diagnosis is visible in the comic itself.
-  Follow the original Xiaohei IP: pure white background, black solid uneven creature, white dot eyes, thin legs, blank serious expression,
-  sparse red/orange/blue handwritten annotations, lots of whitespace, not cute, not a glasses-wearing human, not a PPT/course diagram.
-  The prompt must be suitable for the `xiaohei-illustration/` child skill: text and drawing are generated together. Do not request blank
-  label boxes, later local text overlay, HTML captions, or PIL/SVG post-processing as the default explanation.
-  The running agent should generate the real Xiaohei bitmap by default after caching, then attach image_ref through the script-owned update command before rendering HTML.
-- optional_generation_tasks array for natural reminders about high-cost assets only. High-cost assets require user confirmation before generation.
-  Valid task kinds include dynamic_visual, subject_diagram, knowledge_page, and video_search. Do not put the default Xiaohei comic here.
-  Each item must include task_kind, asset_kind, label, reason, status="suggested", confirmation_required=true.
-- video_recommendations array
-- html_ref, usually null unless a rich page already exists
-- model metadata
+```json
+{{
+  "schema_version": "explanation_draft.v2",
+  "summary": "一句话判断",
+  "visual_evidence": {{
+    "crop_reading": "只描述截图中实际可见的题目、学生答案和书写路径",
+    "record_consistency": "consistent | partially_consistent | conflict",
+    "comparison": "截图与 ExplanationEvidence 的一致点或冲突"
+  }},
+  "core_concept_analysis": {{
+    "core_knowledge_point": "唯一核心考点",
+    "first_principle": "跨题目变体仍成立的第一性原理",
+    "examiner_intent": "出题人想区分什么",
+    "why_this_question_tests_it": "本题为什么能测出它",
+    "invariant_across_variants": "表面变化时如何认出同一本质",
+    "extension_to_this_question": "如何落到本题"
+  }},
+  "student_reasoning_reconstruction": {{
+    "likely_steps": ["学生可能的错误步骤"],
+    "misapplied_rule": "误用的规则或捷径",
+    "why_it_looked_reasonable": "为什么当时看起来合理",
+    "missing_check": "本可拦住错误的检查"
+  }},
+  "root_cause": "错误发生的底层原因",
+  "solution_summary": "正确方法的简洁主线",
+  "trap_analysis": {{
+    "wrong_vs_right": "错路与正路的关键差别",
+    "method": "可复用的方法卡",
+    "common_trap": "最容易再次踩中的陷阱"
+  }},
+  "teaching_sequence": [
+    {{
+      "step_id": "step-1",
+      "title": "步骤标题",
+      "goal": "本步目标",
+      "teacher_explanation": "简洁讲解",
+      "student_action": "学生要做什么",
+      "reveal": "本步揭示"
+    }}
+  ],
+  "interactive_checks": [
+    {{
+      "check_id": "check-1",
+      "check_kind": "short_answer",
+      "question": "理解检查",
+      "expected_answer": "答案",
+      "feedback": "检查逻辑"
+    }}
+  ],
+  "transfer_practice_questions": [
+    {{
+      "question": "新的举一反三题",
+      "expected_answer": "标准答案",
+      "solution_notes": "核算依据",
+      "difficulty_tier": "near_transfer"
+    }}
+  ],
+  "dynamic_visual_plan": null,
+  "xiaohei_comic": {{
+    "structure_type": "multi-panel-mistake-comic",
+    "core_idea": "漫画只解释一个错因结构",
+    "prompt": "16:9 原版小黑多分镜漫画提示词",
+    "alt_text": "学生可理解的替代文字"
+  }},
+  "model": {{
+    "provider": "native-agent",
+    "model": "实际模型名",
+    "fallback_used": false
+  }}
+}}
+```
+
+Quality rules:
+
+- Explain the examiner's intent before applying the idea to this exact item.
+- Reconstruct the student's likely wrong solving path from the visible work and
+  student answer, not only the final error.
+- `teaching_sequence` is the dynamic-demo scaffold. Keep it concise and cumulative.
+- `interactive_checks` diagnoses understanding; it is not the final practice set.
+- Generate 2-3 real 举一反三 questions with verified answers. Change the surface
+  form while preserving the core knowledge point.
+- Use `dynamic_visual_plan=null` unless staged geometry, physics, formula
+  transformation, or another visible process materially improves understanding.
+- `xiaohei_comic` is the default `root_cause_portrait`: an original Xiaohei
+  multi-panel teaching comic with 2-4 small scenes, several Xiaohei actions,
+  orange paths/arrows, and short Chinese labels generated inside the image so the
+  diagnosis is visible in the comic itself.
+- Follow the original Xiaohei style: pure white background, black solid uneven
+  creature, white dot eyes, thin legs, blank serious expression, sparse
+  red/orange/blue handwritten notes, and lots of whitespace. Not cute, not a
+  glasses-wearing human, not a PPT/course diagram.
+- The `xiaohei_comic.prompt` must work with the `xiaohei-illustration/` child
+  skill. The text and drawing are generated together. Do not request blank label boxes
+  or later HTML/PIL/SVG text overlays.
+- High-cost assets require user confirmation. `optional_generation_tasks` is
+  script-owned. Do not put the default Xiaohei comic here or add optional tasks to
+  this compact draft.
 
 Video recommendation rule:
 
-Video recommendations are not part of the default output. Return "video_recommendations": [] unless the user explicitly asks for verified videos. Do not invent video links.
+Video recommendations are not part of the default output. Keep
+`video_recommendations` out of this compact draft unless the user explicitly asks
+for verified videos. Do not invent video links.
 """
 
 
@@ -137,6 +254,97 @@ def load_candidate(path: Path) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValidationError("explanation candidate must be a JSON object")
     return raw
+
+
+def require_draft_string(raw: dict[str, Any], field: str) -> str:
+    value = raw.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(f"explanation_draft.v2.{field} must be a non-empty string")
+    return value.strip()
+
+
+def normalize_explanation_candidate(
+    raw_mistake: dict[str, Any],
+    candidate: dict[str, Any],
+) -> dict[str, Any]:
+    if candidate.get("schema_version") != "explanation_draft.v2":
+        return candidate
+
+    visual_evidence = candidate.get("visual_evidence")
+    if not isinstance(visual_evidence, dict):
+        raise ValidationError("explanation_draft.v2.visual_evidence must be an object")
+    require_draft_string(visual_evidence, "crop_reading")
+    consistency = require_draft_string(visual_evidence, "record_consistency")
+    if consistency not in {"consistent", "partially_consistent", "conflict"}:
+        raise ValidationError(
+            "explanation_draft.v2.visual_evidence.record_consistency must be "
+            "consistent, partially_consistent, or conflict"
+        )
+    comparison = require_draft_string(visual_evidence, "comparison")
+
+    trap_analysis = candidate.get("trap_analysis")
+    if not isinstance(trap_analysis, dict):
+        raise ValidationError("explanation_draft.v2.trap_analysis must be an object")
+    wrong_vs_right = require_draft_string(trap_analysis, "wrong_vs_right")
+    method = require_draft_string(trap_analysis, "method")
+    common_trap = require_draft_string(trap_analysis, "common_trap")
+
+    reconstruction = candidate.get("student_reasoning_reconstruction")
+    if not isinstance(reconstruction, dict):
+        raise ValidationError(
+            "explanation_draft.v2.student_reasoning_reconstruction must be an object"
+        )
+    student_mistake = require_draft_string(reconstruction, "misapplied_rule")
+    root_cause = require_draft_string(candidate, "root_cause")
+    solution_summary = require_draft_string(candidate, "solution_summary")
+
+    comic = candidate.get("xiaohei_comic")
+    if not isinstance(comic, dict):
+        raise ValidationError("explanation_draft.v2.xiaohei_comic must be an object")
+    illustration = {
+        "purpose": "root_cause_portrait",
+        "linked_section": "root_cause",
+        "style": "xiaohei",
+        "structure_type": require_draft_string(comic, "structure_type"),
+        "core_idea": require_draft_string(comic, "core_idea"),
+        "prompt": require_draft_string(comic, "prompt"),
+        "alt_text": require_draft_string(comic, "alt_text"),
+        "image_ref": None,
+        "needs_review": False,
+    }
+
+    practices = candidate.get("transfer_practice_questions")
+    practice_count = len(practices) if isinstance(practices, list) else 0
+    sections = {
+        "question_restatement": str(raw_mistake.get("original_question", "")).strip(),
+        "student_mistake": student_mistake,
+        "root_cause": root_cause,
+        "visual_explanation": comparison,
+        "step_by_step_solution": solution_summary,
+        "wrong_vs_right_comparison": wrong_vs_right,
+        "method_card": method,
+        "common_traps": common_trap,
+        "follow_up_practice_plan": (
+            f"先重做原题，再完成本讲解中的 {practice_count} 道举一反三题。"
+        ),
+    }
+    return {
+        "summary": require_draft_string(candidate, "summary"),
+        "systematic_explanation": solution_summary,
+        "sections": sections,
+        "core_concept_analysis": candidate.get("core_concept_analysis"),
+        "student_reasoning_reconstruction": reconstruction,
+        "teaching_sequence": candidate.get("teaching_sequence"),
+        "interactive_checks": candidate.get("interactive_checks"),
+        "transfer_practice_questions": practices,
+        "dynamic_visual_plan": candidate.get("dynamic_visual_plan"),
+        "teaching_illustrations": [illustration],
+        "generated_assets": [],
+        "optional_generation_tasks": [],
+        "video_recommendations": [],
+        "html_ref": None,
+        "model": candidate.get("model"),
+    }
 
 
 def cache_explanation_artifact(
@@ -161,7 +369,10 @@ def cache_explanation_artifact(
                     "reused": True,
                 }
     explanation_id = allocate_id("explanation", existing, subject)
-    candidate = load_candidate(candidate_path)
+    candidate = normalize_explanation_candidate(
+        raw_mistake,
+        load_candidate(candidate_path),
+    )
 
     sections = candidate.get("sections")
     if not isinstance(sections, dict):
@@ -535,18 +746,14 @@ def render_core_concept_analysis(raw: dict[str, Any] | None) -> str:
     }
     return (
         '<article class="concept-panel core-concept-analysis">'
-        '<div class="concept-kicker">核心考察点 <span class="section-key">core_concept_analysis</span></div>'
-        '<p class="core-principle"><span>归到核心知识点</span>'
+        '<div class="concept-kicker">先站到出题人的位置</div>'
+        '<p class="core-principle"><span>核心考点</span>'
         f'<strong>{render_math_text(str(analysis.get("core_knowledge_point", "")))}</strong></p>'
         '<div class="concept-reasoning-grid">'
-        '<p class="concept-reasoning-item concept-intent"><span>出题人想考</span>'
+        '<p class="concept-reasoning-item concept-intent"><span>出题人想看什么</span>'
         f'<strong>{render_math_text(str(analysis.get("examiner_intent", "")))}</strong></p>'
-        '<p class="concept-reasoning-item first-principle"><span>第一性原理</span>'
+        '<p class="concept-reasoning-item first-principle"><span>底层规律</span>'
         f'<strong>{render_math_text(str(analysis.get("first_principle", "")))}</strong></p>'
-        '<p class="concept-reasoning-item"><span>透过变体看本质</span>'
-        f'{render_math_text(str(analysis.get("invariant_across_variants", "")))}</p>'
-        '<p class="concept-reasoning-item"><span>落到本题</span>'
-        f'{render_math_text(str(analysis.get("extension_to_this_question", "")))}</p>'
         "</div>"
         "</article>"
     )
@@ -609,15 +816,14 @@ def render_xiaohei_comic_panel(
     artifact: dict[str, Any],
 ) -> str:
     xiaohei = next((item for item in illustrations if item.get("style") == "xiaohei"), None)
+    comic_idea = (
+        str((xiaohei or {}).get("core_idea", "")).strip()
+        or str(artifact["sections"].get("root_cause", "")).strip()
+    )
     image_markup = (
-        '<div class="xiaohei-stage" aria-hidden="true">'
-        '<div class="xiaohei-note note-left">只看一扇门</div>'
-        '<div class="xiaohei-path"></div>'
-        '<div class="xiaohei-door door-open">B=0</div>'
-        '<div class="xiaohei-figure"><span></span></div>'
-        '<div class="xiaohei-door">A=1</div>'
-        '<div class="xiaohei-door">A=-1 偶次方</div>'
-        '<div class="xiaohei-note note-right">三类入口都要查</div>'
+        '<div class="xiaohei-stage comic-pending">'
+        '<span>小黑漫画生成中</span>'
+        f'<strong>{render_math_text(comic_idea)}</strong>'
         "</div>"
     )
     if xiaohei and xiaohei.get("image_ref"):
@@ -625,14 +831,16 @@ def render_xiaohei_comic_panel(
         relative_ref = os.path.relpath(image_path, start=page_path.parent)
         image_markup = (
             '<figure class="xiaohei-comic-frame">'
+            f'<a class="zoomable-image" href="{html.escape(relative_ref, quote=True)}" '
+            'target="_blank" rel="noopener" aria-label="打开小黑漫画原图">'
             f'<img class="teaching-illustration-image" src="{html.escape(relative_ref, quote=True)}" '
-            f'alt="{html.escape(xiaohei.get("alt_text", "小黑错因漫画"), quote=True)}">'
+            f'alt="{html.escape(xiaohei.get("alt_text", "小黑错因漫画"), quote=True)}"></a>'
             "</figure>"
         )
     return (
         '<article class="wide-card xiaohei-comic teaching-illustrations">'
         '<div class="wide-card-heading">'
-        '<h3>小黑错因漫画</h3><span>漫画内含错因</span>'
+        '<h3>小黑把错路演给你看</h3>'
         "</div>"
         '<div class="xiaohei-comic-layout">'
         f"{image_markup}"
@@ -824,23 +1032,27 @@ def render_trap_flashcard(
     core_concept_analysis: dict[str, Any] | None,
 ) -> str:
     first_check = checks[0] if checks else None
-    first_principle = (
-        str((core_concept_analysis or {}).get("first_principle", "")).strip()
-        or sections["method_card"]
-    )
-    invariant = (
-        str((core_concept_analysis or {}).get("invariant_across_variants", "")).strip()
-        or sections["wrong_vs_right_comparison"]
-    )
     return (
         '<article class="story-card trap-flashcard">'
         '<div class="flashcard-kicker">防陷阱</div>'
         f'<h3>{render_math_text(sections["common_traps"])}</h3>'
-        f'<p><strong>第一性原理</strong>{render_math_text(first_principle)}</p>'
-        f'<p><strong>透过变体看本质</strong>{render_math_text(invariant)}</p>'
+        f'<p><strong>错路和正路差在哪</strong>{render_math_text(sections["wrong_vs_right_comparison"])}</p>'
         f'<p><strong>检查逻辑</strong>{render_math_text(first_check["feedback"] if first_check else sections["wrong_vs_right_comparison"])}</p>'
         "</article>"
     )
+
+
+def inline_practice_key(
+    item: dict[str, Any],
+    *,
+    prefix: str,
+    index: int,
+) -> str:
+    for field in ("inline_practice_key", "practice_id", "task_id", "id"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return f"{prefix}-{index:04d}"
 
 
 def render_practice_flashcard(
@@ -853,7 +1065,7 @@ def render_practice_flashcard(
     submission_items = []
     transfer_items = transfer_practice_questions or []
     for index, item in enumerate(transfer_items[:3], start=1):
-        practice_key = f"transfer-{index:04d}"
+        practice_key = inline_practice_key(item, prefix="transfer", index=index)
         answer_id = f"pz-practice-answer-{practice_key}"
         question = str(item["question"])
         submission_items.append(
@@ -879,7 +1091,7 @@ def render_practice_flashcard(
         )
     if not practice_items:
         for index, check in enumerate(checks[:2], start=1):
-            practice_key = f"check-{index:04d}"
+            practice_key = inline_practice_key(check, prefix="check", index=index)
             answer_id = f"pz-practice-answer-{practice_key}"
             question = str(check["question"])
             submission_items.append(
@@ -903,31 +1115,6 @@ def render_practice_flashcard(
                 f'<textarea id="{answer_id}" class="practice-answer" data-practice-key="{practice_key}"></textarea>'
                 "</li>"
             )
-    while len(practice_items) < 2:
-        practice_key = f"generated-{len(practice_items) + 1:04d}"
-        answer_id = f"pz-practice-answer-{practice_key}"
-        question = "用本题方法重做一道同类题，并写出完整检查清单。"
-        submission_items.append(
-            {
-                "practice_key": practice_key,
-                "subject": artifact["subject"],
-                "linked_wrong_question_ids": [artifact["wrong_question_id"]],
-                "question_snapshot": question,
-                "grading_ref": {
-                    "artifact_kind": "explanation_artifact",
-                    "explanation_id": artifact["explanation_id"],
-                    "inline_practice_key": practice_key,
-                },
-                "answer_element_id": answer_id,
-            }
-        )
-        practice_items.append(
-            '<li class="practice-question">'
-            f'<p><strong>{len(practice_items) + 1}.</strong> {render_math_text(question)}</p>'
-            f'<label class="practice-answer-label" for="{answer_id}">答：</label>'
-            f'<textarea id="{answer_id}" class="practice-answer" data-practice-key="{practice_key}"></textarea>'
-            "</li>"
-        )
     submission_config = {
         "schema_version": "answer_submission_bundle.v1",
         "submission_source": "explanation_practice_html",
@@ -968,6 +1155,9 @@ def render_practice_flashcard(
   }
   function bundle() {
     var now = nowIso();
+    var answeredItems = config.items.filter(function (item) {
+      return fieldValue(item.answer_element_id).trim();
+    });
     return {
       schema_version: config.schema_version,
       submission_id: submissionId(),
@@ -976,7 +1166,7 @@ def render_practice_flashcard(
       created_at: now,
       submitted_at: now,
       source_artifact: config.source_artifact,
-      items: config.items.map(function (item, index) {
+      items: answeredItems.map(function (item, index) {
         return {
           submission_item_id: "item-" + String(index + 1).padStart(4, "0"),
           target_kind: "inline_explanation_practice",
@@ -1015,6 +1205,13 @@ def render_practice_flashcard(
   }
   function downloadSubmission() {
     var payload = bundle();
+    var status = card.querySelector("[data-practice-status]");
+    if (!payload.items.length) {
+      if (status) status.textContent = "至少完成一道题后再提交。";
+      var firstField = card.querySelector(".practice-answer");
+      if (firstField) firstField.focus();
+      return;
+    }
     var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     var url = URL.createObjectURL(blob);
     var link = document.createElement("a");
@@ -1024,7 +1221,6 @@ def render_practice_flashcard(
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    var status = card.querySelector("[data-practice-status]");
     if (status) status.textContent = "已下载提交 JSON。";
   }
   card.querySelectorAll(".practice-answer").forEach(function (field) {
@@ -1046,15 +1242,19 @@ def render_solution_demo_body(
 ) -> str:
     if dynamic_assets.strip():
         return dynamic_assets
-    return (
-        '<div class="teaching-sequence-fallback">'
-        f"{render_teaching_sequence(teaching_sequence)}"
-        '<article class="compact-field dynamic-visual-plan">'
-        '<h3>动态图示计划 <span class="section-key">dynamic_visual_plan</span></h3>'
-        f"{render_dynamic_visual_plan(dynamic_visual_plan)}"
-        "</article>"
-        "</div>"
-    )
+    steps = []
+    for index, step in enumerate(teaching_sequence[:4], start=1):
+        steps.append(
+            '<li class="solution-step">'
+            f'<span class="solution-step-number">{index}</span>'
+            '<div class="solution-step-copy">'
+            f'<h3>{render_math_text(step["title"])}</h3>'
+            f'<p>{render_math_text(step["teacher_explanation"])}</p>'
+            f'<p class="solution-step-result">{render_math_text(step["reveal"])}</p>'
+            "</div>"
+            "</li>"
+        )
+    return '<ol class="solution-step-list">' + "".join(steps) + "</ol>"
 
 
 def render_crop_image(data_dir: Path, artifact: dict[str, Any], page_path: Path) -> str:
@@ -1062,8 +1262,10 @@ def render_crop_image(data_dir: Path, artifact: dict[str, Any], page_path: Path)
     crop_path = crop_image_path(data_dir, raw_mistake)
     relative_ref = os.path.relpath(crop_path, start=page_path.parent)
     return (
+        f'<a class="zoomable-image" href="{html.escape(relative_ref, quote=True)}" '
+        'target="_blank" rel="noopener" aria-label="打开原题截图">'
         f'<img class="crop-image" src="{html.escape(relative_ref, quote=True)}" '
-        f'alt="Wrong-question crop for {html.escape(artifact["wrong_question_id"], quote=True)}">'
+        'alt="原题与学生作答截图"></a>'
     )
 
 
@@ -1098,8 +1300,71 @@ def render_compact_field(section: str, content: str) -> str:
     )
 
 
-def render_lesson_stages(data_dir: Path, artifact: dict[str, Any], page_path: Path) -> str:
+def build_explanation_view_model(
+    data_dir: Path,
+    artifact: dict[str, Any],
+) -> dict[str, Any]:
+    raw_mistake = load_raw_mistake(data_dir, artifact["wrong_question_id"])
     sections = artifact["sections"]
+    core = artifact.get("core_concept_analysis") or infer_core_concept_analysis(
+        raw_mistake,
+        sections,
+    )
+    reconstruction = (
+        artifact.get("student_reasoning_reconstruction")
+        or infer_student_reasoning_reconstruction(sections)
+    )
+    subject_label = SUBJECT_LABELS.get(
+        artifact["subject"],
+        artifact["subject"],
+    )
+    return {
+        "schema_version": "explanation_student_view.v1",
+        "title": f"Peter Zhou 错题拆解 · {subject_label}",
+        "meta": (
+            "这道题真正考："
+            + str(core.get("core_knowledge_point", "")).strip()
+        ),
+        "source": {
+            "context_text": str(raw_mistake.get("context_text", "")).strip(),
+            "original_question": str(raw_mistake.get("original_question", "")).strip(),
+            "student_answer": str(raw_mistake.get("student_answer", "")).strip(),
+            "correct_answer": str(raw_mistake.get("correct_answer", "")).strip(),
+        },
+        "core_concept": core,
+        "reasoning": reconstruction,
+        "sections": sections,
+        "teaching_sequence": artifact["teaching_sequence"],
+        "interactive_checks": artifact["interactive_checks"],
+        "transfer_practice_questions": artifact.get("transfer_practice_questions"),
+    }
+
+
+def render_clean_question_card(source: dict[str, str]) -> str:
+    context_markup = ""
+    if source["context_text"]:
+        context_markup = (
+            '<div class="question-context">'
+            '<h3>阅读材料</h3>'
+            f'<p>{render_math_text(source["context_text"])}</p>'
+            "</div>"
+        )
+    return (
+        '<article class="clean-question-card">'
+        f"{context_markup}"
+        '<div class="question-prompt">'
+        '<h3>题目</h3>'
+        f'<p>{render_math_text(source["original_question"])}</p>'
+        "</div>"
+        '<p class="student-answer"><strong>你的答案</strong>'
+        f'<span>{render_math_text(source["student_answer"] or "未作答")}</span></p>'
+        "</article>"
+    )
+
+
+def render_lesson_stages(data_dir: Path, artifact: dict[str, Any], page_path: Path) -> str:
+    view = build_explanation_view_model(data_dir, artifact)
+    sections = view["sections"]
     subject_assets = render_generated_asset_cards(
         data_dir,
         artifact["generated_assets"],
@@ -1114,55 +1379,51 @@ def render_lesson_stages(data_dir: Path, artifact: dict[str, Any], page_path: Pa
         {"dynamic_visual"},
         bare=True,
     )
-    asset_index = render_generated_asset_index(data_dir, artifact["generated_assets"], page_path)
+    subject_visual = ""
+    if subject_assets:
+        subject_visual = (
+            '<article class="solution-visual">'
+            '<h3>看懂这张图</h3>'
+            f"{subject_assets}"
+            "</article>"
+        )
     return f"""
     <section id="stage-source" class="lesson-stage source-strip wrong-question-crop">
-      <h2>原题截图 <span>wrong-question-crop</span></h2>
+      <h2>先看原题</h2>
+      {render_clean_question_card(view["source"])}
       <article class="media-card source-crop-card">
         {render_crop_image(data_dir, artifact, page_path)}
+        <p class="zoom-hint">点击截图可查看原图</p>
       </article>
     </section>
     <section id="stage-diagnosis" class="lesson-stage diagnosis-card">
-      <h2>分析原题和找错因 <span>analysis-root-cause</span></h2>
+      <h2>看懂考点，再找错路</h2>
       <div class="diagnosis-grid">
-        <div class="analysis-flashcard-stack">
-          <article class="compact-field summary-block">
-            <h3>一句话判断 <span class="section-key">summary</span></h3>
-            <p>{render_math_text(artifact["summary"])}</p>
-          </article>
-          {render_core_concept_analysis(artifact.get("core_concept_analysis"))}
-        </div>
-        {render_root_cause_flashcard(sections, artifact.get("student_reasoning_reconstruction"))}
+        {render_core_concept_analysis(view["core_concept"])}
+        {render_root_cause_flashcard(sections, view["reasoning"])}
       </div>
       {render_xiaohei_comic_panel(data_dir, artifact["teaching_illustrations"], page_path, artifact)}
     </section>
     <section id="stage-solution" class="lesson-stage solution-card">
-      <h2>搭正解 <span>solution-build</span></h2>
-      <div class="solution-stack">
-        <article class="wide-card dynamic-demo-card teaching-sequence">
-          <div class="wide-card-heading">
-            <h3>分步讲解就是动态演示 <span class="section-key">teaching_sequence</span></h3>
-            <span>step reveal</span>
-          </div>
-          <p class="solution-summary">{render_math_text(sections["step_by_step_solution"])}</p>
+      <h2>搭出正确方法</h2>
+      <div class="solution-stack generated-assets">
+        <article class="correct-answer-card">
+          <span>标准答案</span>
+          <strong>{render_math_text(view["source"]["correct_answer"])}</strong>
+        </article>
+        <article class="solution-method teaching-sequence">
+          <h3>正确方法</h3>
           {render_solution_demo_body(dynamic_assets, artifact["teaching_sequence"], artifact["dynamic_visual_plan"])}
         </article>
-        <article class="wide-card subject-concept-card">
-          <div class="wide-card-heading">
-            <h3>学科图示：核心考察点</h3>
-            <span>subject visual</span>
-          </div>
-          {subject_assets or render_dynamic_visual_plan(artifact["dynamic_visual_plan"])}
-        </article>
+        {subject_visual}
       </div>
     </section>
     <section id="stage-practice" class="lesson-stage guard-practice-card">
-      <h2>防陷阱和练一下 <span>guard-practice</span></h2>
+      <h2>防住下一次，再练两题</h2>
       <div class="guard-practice-grid">
-        {render_trap_flashcard(sections, artifact["interactive_checks"], artifact.get("core_concept_analysis"))}
+        {render_trap_flashcard(sections, artifact["interactive_checks"], view["core_concept"])}
         {render_practice_flashcard(artifact.get("transfer_practice_questions"), artifact["interactive_checks"], sections, artifact)}
       </div>
-      {asset_index}
     </section>
     """
 
@@ -1192,9 +1453,10 @@ def render_explanation_page(data_dir: Path, subject: str, explanation_id: str) -
     template = TEMPLATE_PATH.read_text(encoding="utf-8")
     page_ref = f"explanation-pages/{subject}/{explanation_id}/index.html"
     page_path = data_dir / page_ref
+    view = build_explanation_view_model(data_dir, artifact)
     replacements = {
-        "{{title}}": f"Peter Zhou Explanation {explanation_id}",
-        "{{meta}}": f"subject={subject} wrong_question_id={artifact['wrong_question_id']}",
+        "{{title}}": view["title"],
+        "{{meta}}": view["meta"],
         "{{lesson_stages}}": render_lesson_stages(data_dir, artifact, page_path),
     }
     markup = template

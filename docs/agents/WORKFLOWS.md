@@ -46,7 +46,7 @@
 4. Workflow manifests under `data/workflows/` contain operational refs and statuses only. Do not add learning-session, aggregate-progress, or hidden-answer content to them.
 5. Use `doctor.py --workflow <kind> --json` before a workflow-specific capability check.
 6. Use `data_doctor.py audit` for dangling refs, invalid published assets, visual questions without safe assets, and resumable/failed runs. Use `storage` to separate canonical bytes from caches. `prune-cache` is dry-run unless `--apply` is explicit.
-7. `workflow.py metrics --data-dir <dir> --json` aggregates fixed operational fields only: durations, task/wait counts, prompt/image bytes, external adapters, and cache outcomes. Never put question text, answers, student content, or paths in `performance_metrics`.
+7. `workflow.py metrics --data-dir <dir> --json` aggregates fixed operational fields only: durations, task/wait counts, prompt/input/output bytes, external adapters, and cache outcomes. Text, native-vision, and image-generation boundaries are recorded separately. Never put question text, answers, student content, or paths in `performance_metrics`.
 8. Let scripts build the Agent task packet. Correction-practice generation uses a bounded wrong-question projection; grading sends submitted answers once and deduplicates canonical grading targets. Do not replace these prompts with full durable records.
 9. Workflow IDs contain the fingerprint prefix. Normal idempotent lookup reads the deterministic run path directly; do not restore a scan over every workflow file.
 
@@ -60,18 +60,18 @@
 6. Build a source manifest under `data/source-manifests/` that maps each PDF to its rendered page images or each standalone image to itself.
 7. Start one `workflow.py start --kind paper_recognition_batch` command with every prepared manifest supplied as a repeated `--source-manifest <manifest>` argument. Use `paper_recognition` only for one explicit paper or diagnostics.
 8. Follow the batch's returned `next_action`. It exposes exactly one paper's manifest/images at a time and advances to the next paper after each resume; do not manually assemble a combined multi-paper vision prompt.
-9. If the agent determines from the visible title/layout and printed id that the source is a returned Peter Zhou correction paper, return `source_route_result.v1`; do not depend on the source file name. The workflow builds returned-scan extraction, uses printed page numbers rather than render order, normalizes only non-blank answers, stores `unanswered_item_reviews` for stem/diagram quality findings, and routes valid answers to grading.
+9. When a generated correction paper is awaiting return, the workflow first classifies only the first rendered page. If the agent determines from the visible title/layout and printed id that the source is a returned Peter Zhou correction paper, return `source_route_result.v1`; do not depend on the source file name. The workflow then passes existing rendered pages plus a deterministic item-number map, never the raw PDF or per-item crops. It normalizes only non-blank answers, stores `unanswered_item_reviews` only for directly visible defects/uncertainty, and routes valid answers to grading.
 10. Native Agent vision remains primary. The workflow calls Doubao only after structural/technical native failure.
 11. The workflow selects one canonical result and ingests it; do not create duplicate native/fallback mistake sets.
-12. Have the model return a structured `RecognitionResult`; do not let the model directly edit durable JSON files.
-13. Present the batch summary after intake and keep every child workflow's review-report ref available for user审核.
+12. Have the model return a structured `RecognitionResult`; task-relevant 加点/着重号/直线/波浪线 must be represented in `text_marks[]` with exact field/text/occurrence/style. Do not let the model directly edit durable JSON files.
+13. Present the batch summary after intake and keep every child workflow's review-report ref available for user审核. Returned-paper semantic grading uses canonical JSON only; it does not reopen the full issued PDF.
 14. Keep the intermediate recognition result under `data/recognition-runs/<paper_id>/recognition-result.json` for debugging.
 15. Mark failed source documents as `failed` with error details, continue processing remaining files, and report completed/failed/needs-review child refs. Restarting the same batch resumes its unfinished child without repeating completed model calls; use `--refresh` only for an explicit rerun. Successful returned-scan grading marks the source and manifest `processed` and the correction paper `answered`.
 16. Immediately present the returned review report as the next skill step for user审核. Regenerate it with `intake_recognition.py review-report` when needed, apply user corrections with `intake_recognition.py apply-review`, and repair bad crop coordinates with `intake_recognition.py repair-crops`.
 
 ### Optional Windows SSH Source Contract
 
-- `ssh_source_sync.py` is optional and never used by a normal single-machine installation. Authentication comes from standard SSH configuration or runtime `SSHPASS`; Peter Zhou never reads a credential file.
+- `ssh_source_sync.py` is optional and never used by a normal single-machine installation. Authentication comes from an optional private-config `identity_file` path, standard SSH configuration, or runtime `SSHPASS`; Peter Zhou never stores password or private-key contents. When an identity path is configured, the adapter uses only that key in non-interactive public-key mode.
 - The adapter inventories supported top-level files over SSH, compares by file name with `data/source-documents.json`, and downloads only files that still need preparation into an ignored caller-selected cache.
 - `processed` and `confirmed` files are not downloaded. `failed` files are skipped unless `--retry-failed` is explicit. Existing cached pending files may be prepared without downloading again.
 - The adapter calls the existing source queue, so PDF rendering, document/page images, manifests, per-file rendering failures, and retry counters keep one implementation.
@@ -101,27 +101,25 @@
 ## Generating Explanations
 
 1. Start `workflow.py start --kind mistake_explanation --wrong-question-id <id>`. A validated archived page is reused without an Agent call.
-2. Load the source `RawMistakeRecord` and its `crop_image_ref`.
-3. Build the prompt with `skills/peter-zhou/scripts/explain_mistake.py build-prompt`.
-4. Have the agent re-interpret the visual crop and compare it with recognition-time lightweight analysis.
-5. Generate structured explanation content: problem anchor, ABT, visual/raw consistency check, core concept analysis, question restatement, student mistake, root cause, student reasoning reconstruction, visual explanation, step-by-step solution, wrong-vs-right comparison, method card, common traps, ConcepTest, and follow-up practice plan.
-6. Generate low-cost TeachAny-style structure by default: `teaching_sequence[]`, `interactive_checks[]`, and `dynamic_visual_plan` when staged visual teaching would help.
-7. Generate the default teaching-illustration plan: `root_cause_portrait` plus `trap_guardrail`; add `concept_anchor` or `solution_path` when the concept or visual process needs it. If image generation is unavailable, persist the shot list and prompts rather than blocking the explanation.
-8. Add `optional_generation_tasks` only for concrete high-cost follow-ups such as extra dynamic visuals, subject diagram generation/redraw, KnowledgePage generation, or video search. Default Xiaohei comic generation is part of the detailed explanation flow and is not optional.
-9. Persist the `ExplanationArtifact` with `skills/peter-zhou/scripts/explain_mistake.py cache-artifact`; reuse an existing archived artifact unless the user asks to regenerate.
-10. Generate the local HTML `ExplanationPage` by default with `skills/peter-zhou/scripts/explain_mistake.py render-page`; the page should use wide-screen canvas efficiently, place media next to the explanation stage it supports, and render stored/common math notation as formatted local HTML.
-11. Inline `练一下` questions on an explanation page are part of the page experience and may be regenerated on user request. They do not require long-lived `PracticeQuestionRecord` ids; submitted answers should be archived through `AnswerSubmissionBundle` and update linked wrong-question similar-practice counters after grading.
-12. For geometry, physics, and similar visual/process-heavy topics, include a dynamic-visual plan by default, but generate SVG/Canvas animation, staged reveal, toggles, sliders, or before/after demos only after user confirmation.
-13. Video search is not part of the default workflow. Only search or verify videos when the user explicitly asks for video recommendations; leave `video_recommendations` empty otherwise.
-14. Default to explanation before practice; allow direct practice generation when the user explicitly requests it.
+2. Scripts load the source `RawMistakeRecord`, attach its actual `crop_image_ref` as an Agent image input, and project only teaching-relevant fields into `explanation_evidence.v1`. Do not send paper metadata, correction history, attempts, or other unrelated record state.
+3. Build the bounded prompt with `skills/peter-zhou/scripts/explain_mistake.py build-prompt`. The Agent re-interprets the visual crop, compares it with recognition-time evidence, and returns only `explanation_draft.v2`.
+4. The compact draft contains the visual/evidence comparison, core-concept analysis, reconstructed student path, root cause, solution summary, trap analysis, teaching sequence, checks, 2-3 transfer questions, optional dynamic-visual plan, and one default Xiaohei comic prompt. It does not repeat the durable nine-section shape or script-owned asset/task/video fields.
+5. Persist through `skills/peter-zhou/scripts/explain_mistake.py cache-artifact`. The script validates and maps the compact draft into the stable `ExplanationArtifact`: it derives the nine historical sections, creates the default `root_cause_portrait`, and initializes generated assets, optional high-cost tasks, videos, and HTML state. Historical full-shape candidates remain readable for compatibility.
+6. Generate the default Xiaohei bitmap as the next bounded image task. If image generation is unavailable, keep its shot list and prompt rather than blocking the explanation.
+7. Add `optional_generation_tasks` only through later confirmed script workflows for concrete high-cost follow-ups such as extra dynamic visuals, subject diagram generation/redraw, KnowledgePage generation, or video search. Default Xiaohei comic generation is part of the detailed explanation flow and is not optional.
+8. Generate the local HTML `ExplanationPage` by default with `skills/peter-zhou/scripts/explain_mistake.py render-page`. Scripts first project `explanation_student_view.v1`: clean source text and student answer, examiner-perspective concept card, reconstructed wrong path, one Xiaohei comic, one canonical answer, concise solution steps or a real generated dynamic asset, then trap and practice. Internal ids/field names and missing-asset placeholders are not student content.
+9. Inline `练一下` questions may be regenerated on user request and do not require long-lived `PracticeQuestionRecord` ids. The browser downloads only answered items. Explicit archive keys win; otherwise page and grader share deterministic `transfer-NNNN` or `check-NNNN` keys. Never synthesize an unarchived filler question. Submitted answers use the normal `AnswerSubmissionBundle` workflow and update linked similar-practice counters exactly once after grading.
+10. For geometry, physics, and similar visual/process-heavy topics, include a dynamic-visual plan by default, but generate SVG/Canvas animation, staged reveal, toggles, sliders, or before/after demos only after user confirmation.
+11. Video search is not part of the default workflow. Only search or verify videos when the user explicitly asks for video recommendations; leave `video_recommendations` empty otherwise.
+12. Default to explanation before practice; allow direct practice generation when the user explicitly requests it.
 
 ## Generating Correction Papers
 
 1. Start `workflow.py start --kind correction_paper` for the normal paper path. `--candidate <json>` is a compatibility/testing input only.
 2. Select non-mastered wrong questions by ascending `mastery_score` unless the user specifies a different scope.
-3. The workflow must stop at `printability_review` before rendering. Use native vision to compare every selected original question's raw crop with its clean stem, options, context, answer basis, and `student_facing_assets[]`. Reject incomplete, ambiguous, unsolvable, contaminated, truncated, mismatched, or answer-leaking items.
-4. Resume with `correction_printability_review.v1`. Scripts persist `RawMistakeRecord.print_review` with the Agent decision plus a SHA-256 fingerprint of all student-visible question data, grading basis, and asset bytes. Rejected questions are excluded; any later content or asset change makes approval stale and requires another review.
-5. Use the agent to generate structured paper content: clean original-question redo prompts, `student_facing_assets[]` for visual questions, similar-practice items, expected answers, grading notes, and links to source wrong-question ids. Visual assets must come from safe true-image crops or reviewed `diagram_spec`/SVG redraws, not generated-image replication.
+3. The workflow must stop at `printability_review` before rendering. Use native vision to compare every selected original question's raw crop with its clean stem, options, context, `text_marks[]`, answer basis, and `student_facing_assets[]`. Reject incomplete, ambiguous, unsolvable, contaminated, truncated, mismatched, answer-leaking, or mark-dependent items with missing targets.
+4. Resume with `correction_printability_review.v1`. Scripts persist `RawMistakeRecord.print_review` with the Agent decision plus a SHA-256 fingerprint of all student-visible question data, text marks, grading basis, and asset bytes. Rejected questions are excluded; any later content, text-mark, or asset change makes approval stale and requires another review.
+5. Use the agent to generate structured paper content: clean original-question redo prompts, `student_facing_assets[]` for visual questions, similar-practice items, expected answers, grading notes, and links to source wrong-question ids. The practice task packet contains every repeat-correction record and only enough additional low-mastery records to reach three seeds; all selected originals still render in the paper. Visual assets must come from safe true-image crops or reviewed `diagram_spec`/SVG redraws, not generated-image replication.
 6. Persist generated non-original items and correction-paper metadata with `skills/peter-zhou/scripts/correction_practice.py generate`. The compatibility command enforces the same approval fingerprint and cannot bypass review.
 7. Allow the correction paper to contain multiple subjects, while keeping each generated practice question single-subject.
 8. Render a clean printable student PDF through scripts, using K12 Smart Teacher's grouped practice-paper layout ideas, grayscale readability, numbered questions, answer lines, and answer space sized by question type.
@@ -130,6 +128,7 @@
 11. Store the PDF under `data/correction-papers/files/` and correction-paper metadata in `data/correction-papers/index.json`.
 12. When the user wants an electronic correction paper, render it with `skills/peter-zhou/scripts/correction_practice.py render-html --data-dir <dir> --correction-paper-id <id> --json`. The generated HTML uses the same clean question reconstruction and safe assets as the PDF, saves drafts in `localStorage`, and downloads an `AnswerSubmissionBundle` with `submission_source=correction_paper_html`.
 13. Do not record attempts when the PDF or HTML is generated; record attempts only after the user returns completed answers and grading is finished.
+14. Returned-scan extraction receives script-projected `expected_text_marks` for original items. Every unanswered mark-dependent item must return exact `text_mark_checks`; normalization rejects missing checks, incomplete target coverage, and a `missing`/`unclear` observation paired with an incompatible question status.
 
 ## Printing Generated Papers
 
@@ -144,11 +143,11 @@
 1. Accept a scan, photo, or PDF of the completed correction paper.
 2. Build the returned-paper prompt with `skills/peter-zhou/scripts/correction_practice.py build-returned-prompt`.
 3. Use model-native vision to identify the printed paper id when readable, question labels, and handwritten answers; do not use OCR as the primary path.
-4. Match returned answers to the saved `CorrectionPaper` metadata.
-5. Grade original redo answers against their linked `RawMistakeRecord`.
-6. Grade durable correction-paper similar-practice answers against their linked `PracticeQuestionRecord`.
+4. Match returned answers to the saved `CorrectionPaper` metadata. Follow printed page numbers for cross-page reading material; do not derive answer keys from the returned scan.
+5. Resolve original answers from linked `RawMistakeRecord.correct_answer` and durable similar-practice answers from linked `PracticeQuestionRecord.expected_answer`.
+6. Let `prepare-grading` confirm only conservative deterministic matches as correct: normalized exact text, short answers differing only by terminal sentence punctuation, and strict pure-number/fraction literals with equal rational values. Percentages, units, variables, expressions, nonmatches, and uncertain/defective items go to Agent review; never auto-mark a nonmatch wrong.
 7. Store returned-paper recognition/debug artifacts under `data/correction-paper-runs/<correction_paper_id>/`.
-8. Write original redo answers with `record-original-attempt`; write generated practice answers with `record-practice-attempt`.
+8. Apply the complete merged grading result so scripts write original/practice attempts and update mastery exactly once.
 9. Produce a grading summary for user review before or after persistence depending on confidence and ambiguity.
 
 ## Importing HTML Answer Submissions
@@ -157,10 +156,10 @@
 2. Import the downloaded file with `skills/peter-zhou/scripts/submission_intake.py import --data-dir <dir> --file <json> --json`.
 3. The import step validates `answer_submission_bundle.v1`, rejects inline explanation practice submissions that include answer keys or solution notes, creates `data/answer-submissions/inbox/`, `processed/`, and `failed/`, and stages the submitted bundle in `inbox/`.
 4. Do not grade `client_status=draft` bundles. Drafts belong in browser `localStorage` unless the user explicitly converts/submits them.
-5. Build the grading prompt with `skills/peter-zhou/scripts/submission_intake.py build-grading-prompt --data-dir <dir> --submission-id <id> --output <md> --json`. The script sends each submitted answer once and deduplicates its canonical grading target; do not append the full submission bundle or complete mistake records.
-6. Have the agent return `answer_grading_result.v1` JSON. The agent must not write durable JSON directly.
-7. Apply high-confidence/no-review results with `skills/peter-zhou/scripts/submission_intake.py apply-grading --data-dir <dir> --submission-id <id> --grading-result <json> --json`.
-8. `apply-grading` updates original attempts, durable practice attempts, or inline-practice linked counters, then moves the submission from `inbox/` to `processed/`. If any grading item has `needs_review=true`, review before applying.
+5. Run `skills/peter-zhou/scripts/submission_intake.py prepare-grading --data-dir <dir> --submission-id <id> --prompt-output <md> --preparation-output <json> --now <iso-time> --json`. It resolves archived answer keys from canonical records, including positional keys for historical explanation practices, and confirms only normalized exact text, short terminal-punctuation variants, and strict rational-literal equivalence as correct. It never interprets percentages, units, variables, or expressions, and never auto-marks a nonmatch wrong.
+6. If `requires_agent=true`, have the Agent return `answer_grading_result.v1` for only the unresolved item ids, then run `merge-grading`. The Agent must not write durable JSON directly. If false, use the script-generated complete grading result.
+7. Apply only the complete result with `skills/peter-zhou/scripts/submission_intake.py apply-grading --data-dir <dir> --submission-id <id> --grading-result <json> --json`; do not append full submission or mistake records to Agent context.
+8. `apply-grading` updates original attempts, durable practice attempts, or inline-practice linked counters, then moves the submission from `inbox/` to `processed/`. If any Agent grading item has `needs_review=true`, review before applying.
 
 ## Running Agent-Chat Correction
 
@@ -216,6 +215,17 @@
 5. Preserve its compact emoji sections, numbered actions, validated-course links, and links to existing local assets. Numbered actions are chat commands, not fake click handlers. Never register deep modules in `knowledge-pages/index.json` or maintain a second Dashboard index.
 6. Resolve a numeric reply against the most recently displayed dashboard. Execute its structured `execution` contract first: use an `argv` array directly for script/workflow actions, or route the named subskill/operation with its validated arguments. Use `prompt` only as a natural-language fallback; never execute it as shell text.
 7. Keep links only for files that exist. Plain Agent skills can provide clickable Markdown file links, but cannot promise portable click-to-run buttons across hosts.
+
+## TV Learning Display
+
+1. Route `投到电视`, `电视打开首页`, `电视显示讲解`, `电视显示课程`, `投屏状态`, and `停止投屏` to `tv-display/`, not `home-control/`. DLNA remains the transition-only learning-access notice.
+2. Home Hub is the default delivery path. Regenerate `data/dashboard/minecraft/index.html` from canonical Dashboard data immediately before displaying it. For explanations, use only the archived `html_ref`. For KnowledgeModules, require adjacent metadata with `status=rendered_and_validated` and a matching `html_ref`.
+3. Call `tv_display.py show-home-hub` with exactly one validated `asset_kind`, contained `asset_ref`, and the administrator's private Hub URL. The adapter resolves the standard Home Hub CLI, builds a portable read-only page, selects the only online display unless an identity from `home-hub devices` is explicitly supplied, and waits for a rendered Receipt.
+4. Report success only for `status=display_verified`. `device_offline`, Bundle validation errors, render errors, timeout, and Hub unavailability remain distinct stable failures. Do not install or upgrade Home Hub/the TV APK, expose device/Session identities, or silently fall back during a student request.
+5. `build-home-hub-page` recursively localizes selected HTML/CSS/images/SVG/iframe assets, strips answer/submission controls, drops server-only MathJax, emits bundle-relative URLs, and writes no legacy manifest. Home Hub independently compiles and validates the canonical Bundle; it never receives the Peter data directory, mistake bank, mastery data, profile, Prompt, or Agent context.
+6. `status` and `stop` reuse the archived Home Hub Session metadata. A new `show-home-hub` uses replace mode by default. TV display never changes grading, mastery, Dashboard data, or router state.
+7. The old `probe/show` native APK/browser route is rollback-only and requires an explicit administrator request. In that route, missing ADB, unreachable TV, authorization required, outdated client, missing display permission/WebView, and browser failure remain structured states; it never loops, auto-installs, or approves a television prompt.
+8. Multiple administrator hosts keep runtime config and canonical data independent. Never copy ADB private keys or student `data/` between controllers. A development controller may project only its non-authoritative development data.
 
 ## Reference Project Review
 

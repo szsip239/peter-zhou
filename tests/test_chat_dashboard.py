@@ -96,6 +96,7 @@ class ChatDashboardTests(unittest.TestCase):
             self.assertIn("🧭 Peter Zhou 学习驾驶舱", markdown)
             self.assertIn("错题 **2**", markdown)
             self.assertIn("已掌握 **1**", markdown)
+            self.assertIn("掌握总分 **1**", markdown)
             self.assertIn("学习进度 **50%**", markdown)
             self.assertIn("📐 数学", markdown)
             self.assertIn("integer addition", markdown)
@@ -110,6 +111,7 @@ class ChatDashboardTests(unittest.TestCase):
 
             dashboard = json.loads(self.run_dashboard(data_dir, "--json").stdout)
             self.assertEqual(dashboard["markdown"], markdown)
+            self.assertEqual(dashboard["overview"]["total_mastery_score"], 1.0)
             correction = next(
                 action
                 for action in dashboard["actions"]
@@ -377,6 +379,7 @@ class ChatDashboardTests(unittest.TestCase):
             markup = output_path.read_text(encoding="utf-8")
             self.assertIn("知识世界", markup)
             self.assertIn("已修复 1 / 2", markup)
+            self.assertIn("掌握总分 1", markup)
             self.assertIn("再次订正 0", markup)
             self.assertIn("数学红石矿区", markup)
             self.assertIn("integer addition", markup)

@@ -26,6 +26,16 @@ from validate_record import (
 
 SYMBOLIC_TEXT_RE = re.compile(r"[△∠≅⊥㎡°√]|\\b(?:cm|m²|m2)\\b|\\d+\\s*/\\s*\\d+")
 PRINT_REVIEW_SCHEMA = "correction_printability_review.v1"
+REQUIRED_TEXT_MARK_RE = re.compile(
+    r"(?:加点|着重号|(?:画|划)(?:横线|波浪线|线)(?:的)?(?:字|词|句|语句|部分))"
+)
+
+
+def required_text_marks_missing(record: dict[str, Any]) -> bool:
+    visible_text = "\n".join(
+        str(record.get(field) or "") for field in ("context_text", "original_question")
+    )
+    return bool(REQUIRED_TEXT_MARK_RE.search(visible_text)) and not record.get("text_marks")
 
 
 def file_sha256(path: Path) -> str | None:
@@ -62,6 +72,7 @@ def print_payload(record: dict[str, Any], data_dir: Path) -> dict[str, Any]:
         "question_kind": record.get("question_kind", "text"),
         "context_text": record.get("context_text", ""),
         "original_question": record.get("original_question", ""),
+        "text_marks": record.get("text_marks") or [],
         "correct_answer": record.get("correct_answer", ""),
         "solution_outline": record.get("solution_outline", ""),
         "formula_latex": record.get("formula_latex") or [],
@@ -80,6 +91,8 @@ def print_payload_sha256(record: dict[str, Any], data_dir: Path) -> str:
 
 
 def print_review_state(record: dict[str, Any], data_dir: Path) -> dict[str, Any]:
+    if required_text_marks_missing(record):
+        return {"status": "stale", "reason": "required_text_marks_missing"}
     missing_assets = []
     for asset in record.get("student_facing_assets") or []:
         if not isinstance(asset, dict):
@@ -157,6 +170,10 @@ def apply_print_reviews(
         if wrong_question_id not in locations:
             raise ValidationError(f"wrong question not found: {wrong_question_id}")
         store_path, index, record = locations[wrong_question_id]
+        if status == "approved" and required_text_marks_missing(record):
+            raise ValidationError(
+                f"{wrong_question_id} cannot be approved: required text marks are missing"
+            )
         updated = dict(record)
         updated["print_review"] = {
             "status": status,

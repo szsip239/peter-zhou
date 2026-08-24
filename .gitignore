@@ -13,3 +13,8 @@ output/
 __pycache__/
 **/__pycache__/
 *.pyc
+
+# Android TV client build outputs and local signing material.
+clients/android-tv/build/
+clients/android-tv/.android-cache/
+clients/android-tv/local.properties

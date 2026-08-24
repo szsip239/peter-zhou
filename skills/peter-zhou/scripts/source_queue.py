@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -20,6 +22,30 @@ from validate_record import ValidationError, validate_source_document
 SUPPORTED_EXTENSIONS = {".jpeg", ".jpg", ".pdf", ".png"}
 DOCUMENT_IMAGE_NAME = "document.png"
 DOCUMENT_IMAGE_MAX_WIDTH = 1800
+PDF_RENDERER_CANDIDATES = (
+    Path("/opt/homebrew/bin/pdftoppm"),
+    Path("/usr/local/bin/pdftoppm"),
+    Path("/opt/local/bin/pdftoppm"),
+)
+
+
+def resolve_pdf_renderer() -> str:
+    configured = os.environ.get("PETER_ZHOU_PDFTOPPM", "").strip()
+    if configured:
+        candidate = Path(configured).expanduser()
+        if candidate.is_file():
+            return str(candidate)
+        raise ValidationError(f"configured PDF renderer not found: {candidate}")
+
+    discovered = shutil.which("pdftoppm")
+    if discovered:
+        return discovered
+    for candidate in PDF_RENDERER_CANDIDATES:
+        if candidate.is_file():
+            return str(candidate)
+    raise ValidationError(
+        "PDF renderer not found; install Poppler or set PETER_ZHOU_PDFTOPPM"
+    )
 
 
 def normalize_paper_id(path: Path) -> str:
@@ -153,7 +179,7 @@ def render_pdf_pages(
     output_prefix = output_dir / "page"
     render_started = time.perf_counter()
     result = subprocess.run(
-        ["pdftoppm", "-png", str(source_path), str(output_prefix)],
+        [resolve_pdf_renderer(), "-png", str(source_path), str(output_prefix)],
         capture_output=True,
         text=True,
         check=False,

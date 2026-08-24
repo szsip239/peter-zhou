@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 import json
 import subprocess
@@ -136,6 +138,55 @@ class SchemaValidationTests(unittest.TestCase):
         rejected = self.run_validator("raw-mistake", missing_wrongness)
         self.assertNotEqual(rejected.returncode, 0)
         self.assertIn("is_wrong", rejected.stderr)
+
+    def test_raw_mistake_text_marks_must_point_to_an_exact_visible_occurrence(self):
+        valid = {
+            "wrong_question_id": "chinese-0001",
+            "paper_id": "2026620-152551",
+            "paper_name": "语文练习",
+            "paper_date": "2026-06-20",
+            "source_file_name": "IMG_2026620_152551.pdf",
+            "subject": "chinese",
+            "question_number": "1",
+            "page_number": 1,
+            "question_kind": "text",
+            "is_wrong": True,
+            "crop_image_ref": "mistake-crops/2026620-152551__chinese-0001.png",
+            "context_text": "自冯瀛王印五经，自荷钱出水之日。",
+            "original_question": "比较加点词的意义。",
+            "text_marks": [
+                {
+                    "field": "context_text",
+                    "text": "自",
+                    "occurrence": 2,
+                    "style": "dot",
+                }
+            ],
+            "formula_latex": [],
+            "student_answer": "A",
+            "correct_answer": "A",
+            "simple_mistake_analysis": "文言词义辨析错误。",
+            "solution_outline": "结合语境比较词义。",
+            "knowledge_tags": [{"tag": "文言词义", "subject": "chinese", "confidence": 0.9}],
+            "confidence": 0.86,
+            "correction": {
+                "original_attempt_count": 0,
+                "original_correct_count": 0,
+                "similar_practice_count": 0,
+                "similar_correct_count": 0,
+                "last_attempt_at": None,
+            },
+            "original_attempts": [],
+        }
+
+        accepted = self.run_validator("raw-mistake", valid)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+        invalid = json.loads(json.dumps(valid))
+        invalid["text_marks"][0]["occurrence"] = 3
+        rejected = self.run_validator("raw-mistake", invalid)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("text_marks[0]", rejected.stderr)
 
     def test_practice_question_validation_rejects_cross_subject_links(self):
         valid = {

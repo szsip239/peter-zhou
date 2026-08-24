@@ -426,6 +426,7 @@ def render_dashboard_markdown(dashboard: dict[str, Any]) -> str:
     overview = dashboard["overview"]
     total = overview["total_wrong_count"]
     mastered = overview["mastered_wrong_count"]
+    total_mastery_score = overview["total_mastery_score"]
     unmastered = overview["unmastered_wrong_count"]
     progress = overview["learning_progress"]
     percent = round(progress * 100)
@@ -433,7 +434,8 @@ def render_dashboard_markdown(dashboard: dict[str, Any]) -> str:
         "## 🧭 Peter Zhou 学习驾驶舱",
         "",
         (
-            f"错题 **{total}** · 已掌握 **{mastered}** · 待掌握 **{unmastered}** "
+            f"错题 **{total}** · 已掌握 **{mastered}** "
+            f"· 掌握总分 **{total_mastery_score:g}** · 待掌握 **{unmastered}** "
             f"· 学习进度 **{percent}%**"
         ),
         f"`{progress_bar(progress)}` {percent}%",
@@ -622,6 +624,7 @@ def render_minecraft_dashboard_html(dashboard: dict[str, Any]) -> str:
     overview = dashboard["overview"]
     total = overview["total_wrong_count"]
     mastered = overview["mastered_wrong_count"]
+    total_mastery_score = overview["total_mastery_score"]
     unmastered = overview["unmastered_wrong_count"]
     percent = round(overview["learning_progress"] * 100)
     next_milestone = ((mastered // 3) + 1) * 3
@@ -631,6 +634,7 @@ def render_minecraft_dashboard_html(dashboard: dict[str, Any]) -> str:
     replacements = {
         "{{total_wrong}}": str(total),
         "{{mastered_wrong}}": str(mastered),
+        "{{total_mastery_score}}": f"{total_mastery_score:g}",
         "{{unmastered_wrong}}": str(unmastered),
         "{{repeat_correction}}": str(overview["repeat_correction_count"]),
         "{{progress_percent}}": str(percent),

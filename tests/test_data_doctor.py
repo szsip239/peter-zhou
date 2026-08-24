@@ -130,6 +130,93 @@ class DataDoctorTests(unittest.TestCase):
                 report["issues"],
             )
 
+    def test_audit_resolves_stored_practice_links_from_the_practice_record(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir)
+            (data_dir / "mistake-bank").mkdir(parents=True)
+            (data_dir / "practice-questions").mkdir()
+            (data_dir / "answer-submissions" / "processed").mkdir(parents=True)
+            submission_id = "submission-test-0002"
+            item_id = "item-0001"
+            evidence_ref = f"answer-submission:{submission_id}#{item_id}"
+
+            mistake = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+            mistake["correction"]["similar_practice_count"] = 1
+            mistake["correction"]["similar_correct_count"] = 1
+            mistake["correction"]["last_attempt_at"] = "2026-07-16T10:00:00+08:00"
+            mistake["correction"]["similar_practice_evidence_refs"] = [evidence_ref]
+            crop = data_dir / mistake["crop_image_ref"]
+            crop.parent.mkdir(parents=True)
+            crop.write_bytes(b"crop")
+            practice = {
+                "practice_question_id": "practice-math-0001",
+                "subject": "math",
+                "linked_wrong_question_ids": ["math-0001"],
+                "question": "Calculate 3 + 4.",
+                "expected_answer": "7",
+                "solution_notes": "Add the two one-digit numbers.",
+                "difficulty_tier": "basic",
+                "knowledge_tags": [
+                    {"tag": "integer addition", "subject": "math", "confidence": 0.8}
+                ],
+                "answer_attempts": [
+                    {
+                        "attempt_id": "attempt-0001",
+                        "subject": "math",
+                        "parent_kind": "practice-question",
+                        "parent_id": "practice-math-0001",
+                        "answered_at": "2026-07-16T10:00:00+08:00",
+                        "student_answer": "7",
+                        "is_correct": True,
+                        "evidence_ref": evidence_ref,
+                    }
+                ],
+            }
+            processed = {
+                "schema_version": "answer_submission_processed.v1",
+                "submission": {
+                    "schema_version": "answer_submission_bundle.v1",
+                    "submission_id": submission_id,
+                    "submission_source": "correction_paper_scan",
+                    "client_status": "submitted",
+                    "created_at": "2026-07-16T10:00:00+08:00",
+                    "submitted_at": "2026-07-16T10:00:00+08:00",
+                    "source_artifact": {
+                        "artifact_kind": "correction_paper",
+                        "correction_paper_id": "correction-paper-0001",
+                    },
+                    "items": [
+                        {
+                            "submission_item_id": item_id,
+                            "target_kind": "stored_practice_question",
+                            "subject": "math",
+                            "practice_question_id": "practice-math-0001",
+                            "student_answer": "7",
+                            "answered_at": "2026-07-16T10:00:00+08:00",
+                            "answer_format": "text",
+                        }
+                    ],
+                },
+            }
+            (data_dir / "mistake-bank" / "math.json").write_text(
+                json.dumps([mistake]), encoding="utf-8"
+            )
+            (data_dir / "practice-questions" / "math.json").write_text(
+                json.dumps([practice]), encoding="utf-8"
+            )
+            (data_dir / "answer-submissions" / "processed" / f"{submission_id}.json").write_text(
+                json.dumps(processed), encoding="utf-8"
+            )
+
+            report = self.run_doctor("audit", "--data-dir", str(data_dir))
+
+            self.assertFalse(
+                any(
+                    issue["code"] == "processed_submission_missing_mastery_evidence"
+                    for issue in report["issues"]
+                )
+            )
+
     def test_audit_reports_invalid_store_and_nested_orphan_without_crashing(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir)

@@ -35,6 +35,7 @@ REVIEW_UPDATE_FIELDS = {
     "simple_mistake_analysis",
     "solution_outline",
     "student_answer",
+    "text_marks",
 }
 
 PLACEHOLDER_PNG = bytes.fromhex(
@@ -67,6 +68,9 @@ AMBIGUOUS_RECOGNITION_HINTS = [
     "ambiguous",
     "uncertain",
 ]
+REQUIRED_TEXT_MARK_RE = re.compile(
+    r"(?:加点|着重号|(?:画|划)(?:横线|波浪线|线)(?:的)?(?:字|词|句|语句|部分))"
+)
 READING_CONTEXT_HINTS = [
     "according to the passage",
     "article",
@@ -482,6 +486,7 @@ def raw_mistake_from_recognition(
         "crop_image_ref": crop_image_ref,
         "context_text": wrong_question.get("context_text", ""),
         "original_question": clean_original_question(wrong_question["original_question"]),
+        "text_marks": wrong_question.get("text_marks", []),
         "formula_latex": wrong_question.get("formula_latex", []),
         "student_facing_assets": student_facing_assets,
         "student_answer": wrong_question["student_answer"],
@@ -604,6 +609,11 @@ def review_reasons_for_record(record: dict[str, Any]) -> list[str]:
     ).lower()
     if any(hint.lower() in review_text for hint in AMBIGUOUS_RECOGNITION_HINTS):
         reasons.append("ambiguous_recognition")
+    mark_source = "\n".join(
+        str(record.get(field) or "") for field in ("context_text", "original_question")
+    )
+    if REQUIRED_TEXT_MARK_RE.search(mark_source) and not record.get("text_marks"):
+        reasons.append("missing_text_marks")
     if is_reading_context_record(record):
         context_text = str(record.get("context_text", "")).strip()
         if not context_text:
@@ -670,6 +680,7 @@ def generate_review_report(
                 "question_number": record["question_number"],
                 "context_text": record.get("context_text", ""),
                 "original_question": record["original_question"],
+                "text_marks": record.get("text_marks") or [],
                 "student_answer": record["student_answer"],
                 "correct_answer": record["correct_answer"],
                 "simple_mistake_analysis": record["simple_mistake_analysis"],

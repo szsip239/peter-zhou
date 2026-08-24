@@ -256,6 +256,52 @@ Finish grilling the product design, then implement the Peter Zhou navigator skil
 - Added workflow-specific doctor checks, bounded adapter timeouts, workflow smoke
   coverage, focused tests, and updated navigator/subskill/runtime documentation.
 
+## 2026-08-03 — Native Android TV route confirmed
+
+- Validated a throwaway Leanback APK on the target TCL Android 9 television: install,
+  launch, 1920x1080 rendering, and D-pad input all worked. The vendor firmware requires
+  its system `PackageInstallerRenew` path instead of normal `adb install`.
+- Confirmed the target architecture as a native TV shell plus embedded Android System
+  WebView. It removes the system-browser application dependency without bundling a full
+  browser engine.
+- Audited 26 generated student HTML assets. Required compatibility includes local
+  images, SVG, one nested local iframe animation, formula rendering without CDN,
+  `localStorage`, practice controls, and removal or rewriting of host `file://` links.
+- Created #28 for the production client, deterministic `tv_content_bundle.v1`, ADB
+  publishing adapter, offline cache, D-pad behavior, and optional later submission
+  outbox. P0 remains read-only; canonical assets and student data stay on the runtime
+  host.
+- The browser-based `tv_display.py` implementation remained the supported compatibility
+  path during migration and stays available as a fallback after #28 real-device P0
+  acceptance. The ignored POC is not a release artifact.
+- Implemented the tracked `clients/android-tv/` client and native host adapter. The APK
+  has a fixed Leanback package, embedded WebView, controlled local origin, complete
+  MathJax 3.2.2 TeX-to-SVG runtime, hash-verifying ZIP import, bounded cache, D-pad
+  focus styling, and no Internet permission or student data.
+- `tv_display.py` now builds deterministic offline bundles for Dashboard, ExplanationPage,
+  and validated KnowledgeModule content, including recursive HTML, CSS `url(...)`,
+  image, SVG, and local iframe dependencies. Native `show` pushes one ZIP, launches only
+  the fixed client, and accepts only a fresh `display_ready` status; `status/stop` retain
+  the cache. Browser mode remains compatible.
+- Added a fixed administrator build/install path with normal ADB and explicit TCL
+  `PackageInstallerRenew` fallback. The user excluded TV answer submission from scope.
+- Real-device testing found the TCL television input Activity reclaims the foreground
+  several seconds after any side-loaded Activity launch. The native client therefore uses
+  an administrator-authorized, bounded full-screen display service; Back, `stop`, or
+  configured expiry removes it. Native success now requires both fresh content status
+  and stable foreground ownership, with one bounded relaunch for a transient takeover.
+- The installer now always rebuilds the latest APK, passes the actual version code to
+  the TCL installer, verifies the exact device version, replaces only an outdated fixed
+  package when TCL cannot update it in place, and grants only the fixed package's
+  display-overlay app-op. This closes the previous same-version false success.
+- Version 0.2.3 passed real TCL Android 9 P0 acceptance at 1920x1080. Dashboard remained
+  foreground beyond the firmware takeover threshold and exposed visible D-pad focus;
+  ExplanationPage rendered its source crop, Minecraft styling, scrolling, local dynamic
+  iframe, and subject visual; KnowledgeModule rendered six cards and D-pad navigation
+  changed 1/6 to 2/6. Back removed the overlay and wrote `stopped`; host `stop` then
+  returned `inactive`. Legacy WebView OKLCH incompatibility is handled by deterministic
+  sRGB conversion in the projection compiler.
+
 ## Constraints
 
 - Do not put all capabilities into one oversized skill.

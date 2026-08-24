@@ -109,6 +109,7 @@ def build_response_format() -> dict[str, Any]:
                                 "crop_regions",
                                 "context_text",
                                 "original_question",
+                                "text_marks",
                                 "formula_latex",
                                 "student_facing_assets",
                                 "student_answer",
@@ -154,6 +155,26 @@ def build_response_format() -> dict[str, Any]:
                                 },
                                 "context_text": {"type": "string"},
                                 "original_question": {"type": "string"},
+                                "text_marks": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "additionalProperties": False,
+                                        "required": ["field", "text", "occurrence", "style"],
+                                        "properties": {
+                                            "field": {
+                                                "type": "string",
+                                                "enum": ["context_text", "original_question"],
+                                            },
+                                            "text": {"type": "string"},
+                                            "occurrence": {"type": "integer", "minimum": 1},
+                                            "style": {
+                                                "type": "string",
+                                                "enum": ["dot", "underline", "wavy_underline"],
+                                            },
+                                        },
+                                    },
+                                },
                                 "formula_latex": {
                                     "type": "array",
                                     "items": {
@@ -330,6 +351,14 @@ def build_prompt(manifest: dict[str, Any]) -> str:
                     ],
                     "context_text": "full reading passage, dialogue, instructions, or shared stem needed to answer this question; empty string if none",
                     "original_question": "clean student-facing reconstruction of the original question, including options and any needed diagram/table/chart data in text",
+                    "text_marks": [
+                        {
+                            "field": "original_question",
+                            "text": "需要加点或画线的原文",
+                            "occurrence": 1,
+                            "style": "dot",
+                        }
+                    ],
                     "formula_latex": [
                         {"text": "3.0 m²", "latex": "3.0\\,m^2"}
                     ],
@@ -413,6 +442,10 @@ STRICT JSON OUTPUT CONTRACT:
 - For any reading-comprehension question, including Chinese and English, do not store only the subquestion. Put the original reading passage or enough passage excerpt for the question into context_text, and keep the subquestion plus choices in original_question.
 - If the question asks the student to answer with "本文", "文章", "全文", "选文", "the passage", or a similar source-text reference, a one-sentence summary is not enough; store the source text itself or a sufficient original excerpt in context_text.
 - question_kind must be "text" for pure text questions and "visual" when the question needs a diagram, table, chart, graph, map, circuit, geometry figure, or labeled illustration.
+- text_marks must be an array. Use [] only when the printed question has no meaningful 加点、着重号、下划线、横线或波浪线.
+- Preserve every printed emphasis that changes what the student must answer. Each text_marks item points to exact visible text in context_text or original_question, uses a 1-based occurrence when the same text repeats, and sets style to dot, underline, or wavy_underline.
+- For paired-option questions such as 文言词义辨析, add one text_marks item for every marked occurrence in every option. Do not merely write “加点词” while returning text_marks=[].
+- Do not encode student handwriting, answer-line blanks, table borders, or teacher correction marks as text_marks.
 - formula_latex must be an array. Use [] when no formula backup is needed. For mathematical formulas, geometry symbols, units, equations, roots, fractions, and special symbols, preserve the natural text in original_question and add LaTeX backups in formula_latex.
 - student_facing_assets must be an array. Use [] for text-only questions.
 - page_number and crop_regions[].page_number must be integers from the manifest page numbers.
@@ -455,7 +488,7 @@ RecognitionResult requirements:
 
 - source_file_name, paper_id, paper_name, paper_date, subject
 - model.provider, model.model, model.fallback_used
-- wrong_questions[] with question_number, page_number, question_kind, is_wrong, crop_regions, context_text, original_question, formula_latex, student_facing_assets, student_answer, correct_answer, simple_mistake_analysis, solution_outline, knowledge_tags, confidence
+- wrong_questions[] with question_number, page_number, question_kind, is_wrong, crop_regions, context_text, original_question, text_marks, formula_latex, student_facing_assets, student_answer, correct_answer, simple_mistake_analysis, solution_outline, knowledge_tags, confidence
 - crop_regions must describe the source page/area needed later to produce one crop artifact for each wrong question.
 
 Required JSON shape:
@@ -640,6 +673,7 @@ def normalize_result_subjects(result: dict[str, Any]) -> dict[str, Any]:
         wrong.setdefault("is_wrong", True)
         wrong.setdefault("context_text", "")
         wrong.setdefault("original_question", "")
+        wrong.setdefault("text_marks", [])
         wrong.setdefault("formula_latex", [])
         wrong.setdefault("student_facing_assets", [])
         wrong.setdefault("student_answer", "")

@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -28,6 +29,7 @@ class PeterZhouSkillSkeletonTests(unittest.TestCase):
             "correction-practice",
             "knowledge-learning",
             "overview",
+            "tv-display",
         ]:
             with self.subTest(subskill=subskill):
                 self.assertIn(subskill, content)
@@ -102,6 +104,74 @@ class PeterZhouSkillSkeletonTests(unittest.TestCase):
         self.assertTrue(any(check["name"] == "pdf-font" for check in payload["checks"]))
         self.assertFalse(any(check["name"] == "ssh-client" for check in payload["checks"]))
         self.assertFalse(any(check["name"] == "scp-client" for check in payload["checks"]))
+
+    def test_doctor_uses_configured_pdf_renderer_when_it_is_not_on_path(self):
+        doctor = SKILL_ROOT / "scripts" / "doctor.py"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            renderer = Path(temp_dir) / "pdftoppm"
+            renderer.touch()
+            env = {
+                **os.environ,
+                "PATH": "/usr/bin:/bin",
+                "PETER_ZHOU_PDFTOPPM": str(renderer),
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(doctor),
+                    "--workflow",
+                    "paper_recognition_batch",
+                    "--json",
+                ],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        renderer_check = next(
+            check for check in payload["checks"] if check["name"] == "pdf-renderer"
+        )
+        self.assertTrue(renderer_check["ok"])
+        self.assertEqual(renderer_check["detail"], str(renderer))
+
+    def test_doctor_reports_the_configured_adb_for_tv_display_without_installing_it(self):
+        doctor = SKILL_ROOT / "scripts" / "doctor.py"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            adb = Path(temp_dir) / "adb"
+            adb.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            adb.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": "/usr/bin:/bin",
+                "PETER_ZHOU_ADB": str(adb),
+            }
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(doctor),
+                    "--workflow",
+                    "tv_display",
+                    "--json",
+                ],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["auto_install"])
+        adb_check = next(
+            check for check in payload["checks"] if check["name"] == "android-platform-tools"
+        )
+        self.assertTrue(adb_check["ok"])
+        self.assertEqual(adb_check["detail"], str(adb.resolve()))
 
     def test_smoke_test_exercises_deterministic_workflow(self):
         smoke_test = SKILL_ROOT / "scripts" / "smoke_test.py"
