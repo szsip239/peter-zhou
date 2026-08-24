@@ -542,6 +542,25 @@ text/bytes/JSON writes use same-directory atomic replacement. Runtime audits
 distinguish canonical assets from reproducible `rendered-pages/` and
 `recognition-runs/` caches; pruning is dry-run by default.
 
+## 2026-08-25 — Home Control uses canonical policy and transactional adapters
+
+Home Control remains an optional trusted-administrator capability. The only public
+production write route is `learning_access.py refresh --trigger keyword`; it derives
+the desired state from canonical mastery and fixed private configuration. Public CLI
+arguments cannot supply grading points or a desired lock/unlock state. The internal
+grading hook runs only after `apply_grading` commits and receives the exact
+script-returned points, so network failure cannot roll back learning evidence.
+
+iKuai reconciliation is transactional within the configured allowlist: preflight all
+bindings before any write, apply only mismatches, reread every rule, and reverse prior
+writes when a later apply or verification fails. Direct `ikuai_control.py` CLI is
+read-only (`probe/status`). DLNA notices run only for verified transitions and always
+attempt Stop plus previous-media restoration from `finally`. Dashboard reads the
+operational baseline and last verified state without router calls or writes.
+
+This does not satisfy untrusted-student privilege separation. Administrator-owned
+credentials and a protected reconciler remain the release boundary tracked by #27.
+
 ## 2026-06-21 — Adapt references selectively, not wholesale
 
 The two reference projects have been reviewed and distilled in `docs/agents/REFERENCE_ADAPTATION.md`. That file should guide implementation borrowing.

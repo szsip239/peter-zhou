@@ -273,6 +273,26 @@ python3 skills/peter-zhou/scripts/workflow.py start \
 
 `metrics` 按工作流类型汇总脚本耗时、Agent 任务与等待、提示词/图片字节数、外部 fallback 和缓存命中。指标使用固定字段与枚举，只记录运行数据，不保存题干、答案、学生文本或文件路径。订正出题和答题批改的 Agent 任务包由脚本生成最小投影并去重，同一份耐久记录不会被反复塞入提示词。
 
+### 可选学习门禁
+
+Home Control 是管理员显式启用的可选能力。Dashboard 与门禁共用脚本计算的 `total_mastery_score`；当日增加达到私有配置阈值后，已预建的 iKuai 白名单规则可一起开放。批改只在落库后执行内部 unlock-only 检查；用户明确说“网络”或“阻断”时，才运行一次完整固定策略检查。用户和 Agent 都不能指定开关结果、规则、域名、IP 或路由器动作。
+
+```bash
+python3 skills/peter-zhou/scripts/learning_access.py plan \
+  --config "$HOME/.peter-zhou/config.json" \
+  --at <offset-aware-iso-time> \
+  --json
+
+python3 skills/peter-zhou/scripts/learning_access.py refresh \
+  --config "$HOME/.peter-zhou/config.json" \
+  --trigger keyword \
+  --adapter ikuai \
+  --at <offset-aware-iso-time> \
+  --json
+```
+
+`plan` 只读并预检全部绑定。真实 reconcile 只写不一致规则、统一复读验证，后续失败时回滚本次已修改规则。DLNA 仅在已验证状态切换后显示 8–10 秒 PNG；显示异常也会在 `finally` 尝试停止并恢复原播放。路由或电视失败不会回滚批改和掌握分。当前环境变量凭据仅适用于可信管理员 MVP，学生账户权限隔离由 #27 跟踪。
+
 “今日 10 分钟复习”在问题展示时提供仅供 Agent 读取的评分依据。学生回答后，Agent 用 `agent_chat_item_grading.v1` 与答案一起执行一次 `resume`，脚本仍通过统一答题提交和计分通道落库；旧的答案提交、再单独批改路径继续兼容。
 
 系统知识课程先用一个命令准备图谱、错题证据与分层练习：

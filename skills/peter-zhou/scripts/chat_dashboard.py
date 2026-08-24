@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import html
 import json
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from knowledge_overview import overview_report
+from learning_access import dashboard_status as learning_access_dashboard_status
 from validate_record import ValidationError
 
 
@@ -388,7 +390,7 @@ def dashboard_actions(
     return actions[:6]
 
 
-def build_dashboard(data_dir: Path, top_n: int) -> dict[str, Any]:
+def build_dashboard(data_dir: Path, top_n: int, at: str = "") -> dict[str, Any]:
     overview = overview_report(data_dir, top_n)
     knowledge_modules = discover_knowledge_modules(data_dir)
     pending_manifest_paths = prepared_pending_manifests(
@@ -419,6 +421,10 @@ def build_dashboard(data_dir: Path, top_n: int) -> dict[str, Any]:
             (data_dir / "learning-profile.json").is_file(),
             pending_manifest_paths,
         ),
+        "learning_access": learning_access_dashboard_status(
+            data_dir,
+            at or datetime.now().astimezone().isoformat(timespec="seconds"),
+        ),
     }
 
 
@@ -426,6 +432,7 @@ def render_dashboard_markdown(dashboard: dict[str, Any]) -> str:
     overview = dashboard["overview"]
     total = overview["total_wrong_count"]
     mastered = overview["mastered_wrong_count"]
+    total_mastery_score = overview["total_mastery_score"]
     unmastered = overview["unmastered_wrong_count"]
     progress = overview["learning_progress"]
     percent = round(progress * 100)
@@ -433,7 +440,8 @@ def render_dashboard_markdown(dashboard: dict[str, Any]) -> str:
         "## 🧭 Peter Zhou 学习驾驶舱",
         "",
         (
-            f"错题 **{total}** · 已掌握 **{mastered}** · 待掌握 **{unmastered}** "
+            f"错题 **{total}** · 已掌握 **{mastered}** "
+            f"· 掌握总分 **{total_mastery_score:g}** · 待掌握 **{unmastered}** "
             f"· 学习进度 **{percent}%**"
         ),
         f"`{progress_bar(progress)}` {percent}%",
@@ -454,6 +462,20 @@ def render_dashboard_markdown(dashboard: dict[str, Any]) -> str:
             )
         ),
     ]
+
+    access = dashboard.get("learning_access", {})
+    if access.get("status") == "configured":
+        verified_labels = {
+            "locked": "阻断中",
+            "unlocked": "已开放",
+            "unknown": "未验证",
+        }
+        lines.append(
+            f"🌐 今日解锁进度 **{access['daily_mastery_delta']:g}/"
+            f"{access['daily_mastery_threshold']:g}** · 还差 "
+            f"**{access['remaining_points']:g}** 分 · 上次验证 "
+            f"**{verified_labels[access['last_verified_state']]}**"
+        )
 
     if total == 0:
         lines.extend(["", "> 🌱 错题库还是空的。先导入一份试卷，Peter Zhou 才能开始诊断和规划。"])
@@ -622,15 +644,31 @@ def render_minecraft_dashboard_html(dashboard: dict[str, Any]) -> str:
     overview = dashboard["overview"]
     total = overview["total_wrong_count"]
     mastered = overview["mastered_wrong_count"]
+    total_mastery_score = overview["total_mastery_score"]
     unmastered = overview["unmastered_wrong_count"]
     percent = round(overview["learning_progress"] * 100)
     next_milestone = ((mastered // 3) + 1) * 3
     remaining = next_milestone - mastered
     reward_names = ("点亮红石灯塔", "解锁小黑补给箱", "修复知识传送门", "升起学科旗帜")
     reward_name = reward_names[(next_milestone // 3 - 1) % len(reward_names)]
+    access = dashboard.get("learning_access", {})
+    access_summary = ""
+    if access.get("status") == "configured":
+        state_label = {
+            "locked": "阻断中",
+            "unlocked": "已开放",
+            "unknown": "未验证",
+        }[access["last_verified_state"]]
+        access_summary = (
+            f"<span>今日解锁 {access['daily_mastery_delta']:g}/"
+            f"{access['daily_mastery_threshold']:g}</span>"
+            f"<span>网络状态 {state_label}</span>"
+        )
     replacements = {
         "{{total_wrong}}": str(total),
         "{{mastered_wrong}}": str(mastered),
+        "{{total_mastery_score}}": f"{total_mastery_score:g}",
+        "{{learning_access_summary}}": access_summary,
         "{{unmastered_wrong}}": str(unmastered),
         "{{repeat_correction}}": str(overview["repeat_correction_count"]),
         "{{progress_percent}}": str(percent),
@@ -664,6 +702,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Render a Peter Zhou Agent-chat dashboard.")
     parser.add_argument("--data-dir", required=True, type=Path)
     parser.add_argument("--top-n", type=int, default=3)
+    parser.add_argument("--at", default="")
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
         "--minecraft-html",
@@ -672,7 +711,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
-        dashboard = build_dashboard(args.data_dir, args.top_n)
+        dashboard = build_dashboard(args.data_dir, args.top_n, args.at)
     except ValidationError as exc:
         print(f"chat-dashboard: {exc}", file=sys.stderr)
         return 1

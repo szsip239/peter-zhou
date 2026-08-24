@@ -177,6 +177,74 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("data directory must be outside", result.stderr)
 
+    def test_configure_home_control_persists_allowlisted_bindings_without_secrets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_dir = root / "papers"
+            data_dir = root / "student-data"
+            config_path = root / "config.json"
+            source_dir.mkdir()
+            initialized = self.run_cli(
+                "init",
+                "--config",
+                str(config_path),
+                "--source-dir",
+                str(source_dir),
+                "--data-dir",
+                str(data_dir),
+                "--json",
+            )
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+
+            configured = self.run_cli(
+                "configure-home-control",
+                "--config",
+                str(config_path),
+                "--timezone",
+                "Asia/Shanghai",
+                "--daily-mastery-threshold",
+                "10",
+                "--service",
+                "video_service=PZ_BLOCK_ENTERTAINMENT",
+                "--service",
+                "game_service=PZ_BLOCK_ENTERTAINMENT",
+                "--dlna-host",
+                "192.168.50.15",
+                "--display-seconds",
+                "10",
+                "--ikuai-url",
+                "http://router.test:81",
+                "--ikuai-username",
+                "admin",
+                "--ikuai-password-env",
+                "PETER_ZHOU_IKUAI_PASSWORD",
+                "--ikuai-rule-binding",
+                "PZ_BLOCK_ENTERTAINMENT=acl_l7:entertainment",
+                "--json",
+            )
+
+            self.assertEqual(configured.returncode, 0, configured.stderr)
+            payload = json.loads(configured.stdout)
+            self.assertEqual(payload["home_control"]["daily_mastery_threshold"], 10.0)
+            self.assertEqual(
+                payload["home_control"]["router"]["rule_bindings"],
+                [
+                    {
+                        "rule_id": "PZ_BLOCK_ENTERTAINMENT",
+                        "func_name": "acl_l7",
+                        "tag_name": "entertainment",
+                    }
+                ],
+            )
+            self.assertEqual(
+                payload["home_control"]["router"]["credential"],
+                {"type": "environment", "name": "PETER_ZHOU_IKUAI_PASSWORD"},
+            )
+            serialized = json.dumps(payload).lower()
+            self.assertNotIn('"password":', serialized)
+            self.assertNotIn("session", serialized)
+            self.assertEqual(config_path.stat().st_mode & 0o777, 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

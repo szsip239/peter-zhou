@@ -1045,6 +1045,81 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(bank[0]["correction"]["original_attempt_count"], 1)
             self.assertEqual(bank[0]["correction"]["original_correct_count"], 1)
 
+    def test_home_control_failure_does_not_roll_back_completed_grading(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, bundle_path, _ = self.prepare_answer_submission(root)
+            source_dir = root / "papers"
+            source_dir.mkdir()
+            config_path = root / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "peter_zhou_runtime_config.v1",
+                        "data_dir": str(data_dir),
+                        "source": {"type": "local", "directory": str(source_dir)},
+                        "home_control": {
+                            "schema_version": "peter_zhou_home_control_config.v1",
+                            "enabled": True,
+                            "timezone": "Asia/Shanghai",
+                            "daily_mastery_threshold": 1.0,
+                            "services": [
+                                {
+                                    "service_key": "entertainment",
+                                    "scope": "whole_lan",
+                                    "ikuai_rule_id": "PZ_BLOCK_ENTERTAINMENT",
+                                }
+                            ],
+                            "router": {
+                                "type": "ikuai_local_api",
+                                "base_url": "http://127.0.0.1:9",
+                                "username": "admin",
+                                "credential": {
+                                    "type": "environment",
+                                    "name": "TEST_IKUAI_PASSWORD",
+                                },
+                                "rule_bindings": [
+                                    {
+                                        "rule_id": "PZ_BLOCK_ENTERTAINMENT",
+                                        "func_name": "acl_l7",
+                                        "tag_name": "entertainment",
+                                    }
+                                ],
+                            },
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "answer_grading",
+                "--submission-file",
+                str(bundle_path),
+                "--now",
+                "2026-07-16T09:00:00+08:00",
+                env={
+                    "PETER_ZHOU_CONFIG": str(config_path),
+                    "TEST_IKUAI_PASSWORD": "test-secret",
+                },
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "completed")
+            self.assertEqual(payload["learning_access"]["status"], "failed")
+            bank = json.loads(
+                (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(bank[0]["correction"]["original_correct_count"], 1)
+            self.assertTrue(
+                (data_dir / "answer-submissions" / "processed" / "submission-workflow-20260716090000.json").is_file()
+            )
+
     def test_answer_grading_workflow_sends_only_nonmatching_answer_to_agent(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

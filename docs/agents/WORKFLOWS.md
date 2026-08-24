@@ -227,6 +227,15 @@
 7. The old `probe/show` native APK/browser route is rollback-only and requires an explicit administrator request. In that route, missing ADB, unreachable TV, authorization required, outdated client, missing display permission/WebView, and browser failure remain structured states; it never loops, auto-installs, or approves a television prompt.
 8. Multiple administrator hosts keep runtime config and canonical data independent. Never copy ADB private keys or student `data/` between controllers. A development controller may project only its non-authoritative development data.
 
+## Optional Learning Access
+
+1. Dashboard and `knowledge_overview.py` expose one canonical `total_mastery_score`. Dashboard may read the current local-day baseline and last verified control state, but rendering performs no iKuai or DLNA call and writes no Home Control state.
+2. After `apply_grading` has durably committed, workflow code sums only its returned `points_awarded` fields and invokes the internal unlock-only hook. A below-threshold result never restores blocking; adapter failure remains a side result and cannot roll back grading.
+3. Route explicit `网络` or `阻断` intent to `home-control/` and run `learning_access.py refresh --trigger keyword --adapter ikuai`. This is the only public full-policy reconcile. Reject caller-supplied desired states, grading points, rules, row ids, targets, or `up`/`down` actions.
+4. Run `learning_access.py plan` before a live write when reviewing the operation. It derives canonical policy and preflights every binding without writes. Reconcile must preflight all rules, apply only mismatches, verify all rules by rereading, and roll back prior changes if a later write or verification fails.
+5. Send a DLNA notice only after a verified access transition. Notification failure never changes router or mastery results. `dlna_notice.py` always attempts Stop and previous-media restoration in `finally`; no-transition, unverified-control, and cleanup failures are explicit.
+6. `ikuai_control.py probe/status`, direct DLNA probe/notify, configuration, observation capture, and A/B tests are administrator operations. The current environment credential is trusted-operator MVP only; privilege separation remains #27.
+
 ## Reference Project Review
 
 Use `.reference-projects/k12-smart-teacher/` for existing K12 mistake-analysis and exercise-generation ideas.

@@ -30,6 +30,7 @@ The intended architecture is a navigator skill plus focused subskills:
 - **Runtime data snapshot** — a disposable, one-way runtime-to-development copy used for real-data debugging. It is not authoritative, not synchronized automatically, and never writes back to the runtime host.
 - **Knowledge-learning subskill** — builds graph-grounded lessons for common weak knowledge points and larger system knowledge topics.
 - **Overview subskill** — reports total mistakes, learning progress, and knowledge-point mastery.
+- **Optional Home Control subskill** — derives a fixed daily access policy from canonical mastery, preflights and reconciles only administrator-bound iKuai rules, and sends transition-only DLNA notices. It is not a general firewall or TV-display interface.
 
 External reference projects are local-only and intentionally ignored by git:
 
