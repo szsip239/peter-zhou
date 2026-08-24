@@ -515,6 +515,65 @@ class WorkflowTests(unittest.TestCase):
             mistakes = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
             self.assertEqual(len(mistakes), 1)
 
+    def test_workflow_cache_is_isolated_by_agent_model_identity(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            common = [
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition",
+                "--source-manifest",
+                str(manifest_path),
+            ]
+
+            codex = self.run_workflow(
+                *common,
+                "--agent-model-identity",
+                "codex:gpt-5.6",
+                "--now",
+                "2026-07-24T08:00:00+08:00",
+            )
+            kimi = self.run_workflow(
+                *common,
+                "--agent-model-identity",
+                "kimi:k2.5",
+                "--now",
+                "2026-07-24T08:01:00+08:00",
+            )
+            codex_again = self.run_workflow(
+                *common,
+                "--agent-model-identity",
+                "codex:gpt-5.6",
+                "--now",
+                "2026-07-24T08:02:00+08:00",
+            )
+
+            self.assertEqual(codex.returncode, 0, codex.stderr)
+            self.assertEqual(kimi.returncode, 0, kimi.stderr)
+            self.assertEqual(codex_again.returncode, 0, codex_again.stderr)
+            codex_payload = json.loads(codex.stdout)
+            kimi_payload = json.loads(kimi.stdout)
+            codex_again_payload = json.loads(codex_again.stdout)
+            self.assertNotEqual(
+                codex_payload["workflow_id"], kimi_payload["workflow_id"]
+            )
+            self.assertEqual(
+                codex_again_payload["workflow_id"], codex_payload["workflow_id"]
+            )
+            self.assertTrue(codex_again_payload["reused"])
+            run = json.loads(
+                (
+                    data_dir
+                    / "workflows"
+                    / codex_payload["workflow_id"]
+                    / "run.json"
+                ).read_text(encoding="utf-8")
+            )
+            self.assertEqual(run["inputs"]["agent_model_identity"], "codex:gpt-5.6")
+
     def test_recognition_batch_exposes_one_paper_at_a_time_and_advances_after_each_resume(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -701,6 +760,122 @@ class WorkflowTests(unittest.TestCase):
                 (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
             )
             self.assertEqual(mistakes_after_reuse, mistakes)
+
+    def test_recognition_batch_reconciles_a_child_completed_before_parent_save(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_paths, result_paths = self.prepare_recognition_batch(root)
+            start_args = [
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition_batch",
+            ]
+            for manifest_path in manifest_paths:
+                start_args.extend(["--source-manifest", str(manifest_path)])
+
+            started = self.run_workflow(
+                *start_args, "--now", "2026-07-24T10:10:00+08:00"
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            parent_id = json.loads(started.stdout)["workflow_id"]
+            parent_path = data_dir / "workflows" / parent_id / "run.json"
+            parent_before_crash = json.loads(parent_path.read_text(encoding="utf-8"))
+            child_id = parent_before_crash["inputs"]["current_child_workflow_id"]
+
+            child_completed = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                child_id,
+                "--agent-output",
+                str(result_paths[0]),
+                "--now",
+                "2026-07-24T10:11:00+08:00",
+            )
+            self.assertEqual(child_completed.returncode, 0, child_completed.stderr)
+            self.assertEqual(
+                json.loads(parent_path.read_text(encoding="utf-8")),
+                parent_before_crash,
+            )
+
+            recovered = self.run_workflow(
+                *start_args, "--now", "2026-07-24T10:12:00+08:00"
+            )
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            payload = json.loads(recovered.stdout)
+            self.assertTrue(payload["reused"])
+            self.assertEqual(payload["workflow_id"], parent_id)
+            self.assertEqual(payload["result_summary"]["completed_count"], 1)
+            self.assertEqual(len(payload["result_summary"]["items"]), 1)
+            self.assertEqual(
+                payload["result_summary"]["items"][0]["child_workflow_id"],
+                child_id,
+            )
+            self.assertIn(
+                str(manifest_paths[1].resolve()), payload["next_action"]["input_refs"]
+            )
+            mistakes = json.loads(
+                (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(len(mistakes), 1)
+
+    def test_recognition_batch_resume_reconciles_completed_child_without_agent_output(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_paths, result_paths = self.prepare_recognition_batch(root)
+            start_args = [
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "paper_recognition_batch",
+            ]
+            for manifest_path in manifest_paths:
+                start_args.extend(["--source-manifest", str(manifest_path)])
+            started = self.run_workflow(
+                *start_args, "--now", "2026-07-24T10:20:00+08:00"
+            )
+            self.assertEqual(started.returncode, 0, started.stderr)
+            parent_id = json.loads(started.stdout)["workflow_id"]
+            parent = json.loads(
+                (
+                    data_dir / "workflows" / parent_id / "run.json"
+                ).read_text(encoding="utf-8")
+            )
+            child_id = parent["inputs"]["current_child_workflow_id"]
+            child_completed = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                child_id,
+                "--agent-output",
+                str(result_paths[0]),
+                "--now",
+                "2026-07-24T10:21:00+08:00",
+            )
+            self.assertEqual(child_completed.returncode, 0, child_completed.stderr)
+
+            recovered = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                parent_id,
+                "--now",
+                "2026-07-24T10:22:00+08:00",
+            )
+
+            self.assertEqual(recovered.returncode, 0, recovered.stderr)
+            payload = json.loads(recovered.stdout)
+            self.assertEqual(payload["result_summary"]["completed_count"], 1)
+            self.assertEqual(len(payload["result_summary"]["items"]), 1)
+            self.assertIn(
+                str(manifest_paths[1].resolve()), payload["next_action"]["input_refs"]
+            )
 
     def test_recognition_batch_refresh_starts_fresh_child_workflows(self):
         with tempfile.TemporaryDirectory() as temp_dir:

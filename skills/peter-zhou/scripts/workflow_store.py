@@ -18,6 +18,7 @@ from workflow_metrics import validate_workflow_metrics
 WORKFLOW_RUN_SCHEMA = "workflow_run.v1"
 WORKFLOW_RESULT_SCHEMA = "workflow_result.v1"
 WORKFLOW_PROMPT_VERSION = "2026-07-29.1"
+AGENT_MODEL_IDENTITY_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 WORKFLOW_STATUSES = {
     "prepared",
     "running",
@@ -93,12 +94,23 @@ def hash_path(path: Path) -> str:
     return digest.hexdigest()
 
 
+def validate_agent_model_identity(value: str) -> str:
+    if not AGENT_MODEL_IDENTITY_PATTERN.fullmatch(value):
+        raise ValidationError(
+            "agent model identity must be 1-128 safe identifier characters"
+        )
+    return value
+
+
 def workflow_fingerprint(kind: str, inputs: dict[str, Any]) -> str:
+    model_identity = validate_agent_model_identity(
+        str(inputs.get("agent_model_identity", "agent-native-model"))
+    )
     normalized: dict[str, Any] = {
         "workflow_kind": kind,
         "workflow_schema": WORKFLOW_RUN_SCHEMA,
         "prompt_version": WORKFLOW_PROMPT_VERSION,
-        "model_identity": "agent-native-model",
+        "model_identity": model_identity,
     }
     if kind in {"paper_recognition", "paper_recognition_batch"}:
         normalized["fallback_model_identity"] = os.environ.get(

@@ -200,7 +200,7 @@ Agent 集成使用同一命令的 `--json` 输出：发送其中的 `markdown` �
 
 ```mermaid
 flowchart TB
-    U["学生 / 家长"] --> H["Agent Host<br/>Codex / Claude Code"]
+    U["学生 / 家长"] --> H["Agent Host<br/>Codex / Kimi / Claude Code"]
     H --> N["Peter Zhou Navigator<br/>理解意图并路由"]
     N --> S["Focused Subskills<br/>识别 · 入库 · 详解 · 订正 · 系统学习 · 总览"]
     S --> W["workflow.py<br/>可恢复工作流与唯一下一步"]
@@ -231,6 +231,7 @@ Peter Zhou 的主入口是 [Navigator Skill](skills/peter-zhou/SKILL.md)。它�
 python3 skills/peter-zhou/scripts/workflow.py start \
   --data-dir data \
   --kind <workflow-kind> \
+  --agent-model-identity <agent:model> \
   --json
 
 python3 skills/peter-zhou/scripts/workflow.py resume \
@@ -254,7 +255,7 @@ python3 skills/peter-zhou/scripts/workflow.py metrics \
 - `correction_paper`
 - `agent_chat_review`
 
-每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。
+每次调用都返回 `workflow_result.v1` 和唯一的 `next_action`。Agent 只完成当前需要视觉、批改或教学判断的一步；脚本控制状态转换、幂等写入和下一步路由。Codex、Kimi 和 Claude 应在 `start` 时传入稳定的 `--agent-model-identity`，例如 `codex:gpt-5.6`；也可通过私有环境变量 `PETER_ZHOU_AGENT_MODEL_IDENTITY` 设置。该值只允许安全标识字符，用于隔离工作流缓存，不应包含提示词、用户信息或凭据。未传参数的旧调用继续使用历史指纹规则。
 
 多份待入库试卷使用一个批量父工作流，manifest 作为重复参数传入：
 
@@ -262,12 +263,13 @@ python3 skills/peter-zhou/scripts/workflow.py metrics \
 python3 skills/peter-zhou/scripts/workflow.py start \
   --data-dir data \
   --kind paper_recognition_batch \
+  --agent-model-identity codex:gpt-5.6 \
   --source-manifest data/source-manifests/paper-0001.json \
   --source-manifest data/source-manifests/paper-0002.json \
   --json
 ```
 
-批次每次只给 Agent 一份试卷的提示词和图像。每次 `resume` 后脚本自动推进，单卷失败不会阻塞后续试卷；相同批次会复用已完成和中断中的子工作流，只有显式 `--refresh` 才重新识别。
+批次每次只给 Agent 一份试卷的提示词和图像。每次 `resume` 后脚本自动推进，单卷失败不会阻塞后续试卷；相同批次会复用已完成和中断中的子工作流，只有显式 `--refresh` 才重新识别。若进程在子流程落盘后、父批次落盘前中断，重新执行同一 `start` 或对父流程执行 `resume` 会先对账并继续，不会重复入库。
 
 `metrics` 按工作流类型汇总脚本耗时、Agent 任务与等待、提示词/图片字节数、外部 fallback 和缓存命中。指标使用固定字段与枚举，只记录运行数据，不保存题干、答案、学生文本或文件路径。订正出题和答题批改的 Agent 任务包由脚本生成最小投影并去重，同一份耐久记录不会被反复塞入提示词。
 
