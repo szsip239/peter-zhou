@@ -2,6 +2,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -119,6 +120,7 @@ class MultiRuleIKuaiHandler(BaseHTTPRequestHandler):
     rules: dict[int, dict[str, object]] = {}
     omitted_tag: str | None = None
     fail_up_id: int | None = None
+    apply_then_fail_id: int | None = None
     write_actions: list[str] = []
 
     def respond(self, data: dict[str, object], *, success: bool = True) -> None:
@@ -171,6 +173,9 @@ class MultiRuleIKuaiHandler(BaseHTTPRequestHandler):
                 self.respond({}, success=False)
                 return
             type(self).rules[row_id]["enabled"] = action == "up"
+            if action == "up" and row_id == type(self).apply_then_fail_id:
+                self.respond({}, success=False)
+                return
             self.respond({})
             return
         self.respond({}, success=False)
@@ -266,6 +271,7 @@ class IKuaiControlTests(unittest.TestCase):
         }
         MultiRuleIKuaiHandler.omitted_tag = "video-rule"
         MultiRuleIKuaiHandler.fail_up_id = None
+        MultiRuleIKuaiHandler.apply_then_fail_id = None
         MultiRuleIKuaiHandler.write_actions = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), MultiRuleIKuaiHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -292,6 +298,7 @@ class IKuaiControlTests(unittest.TestCase):
         }
         MultiRuleIKuaiHandler.omitted_tag = None
         MultiRuleIKuaiHandler.fail_up_id = 1
+        MultiRuleIKuaiHandler.apply_then_fail_id = None
         MultiRuleIKuaiHandler.write_actions = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), MultiRuleIKuaiHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -304,10 +311,13 @@ class IKuaiControlTests(unittest.TestCase):
             control = json.loads(result.stdout)["control"]
             self.assertEqual(control["status"], "rolled_back")
             self.assertEqual(control["changed_rule_ids"], [])
-            self.assertEqual(control["rollback"]["restored_rule_ids"], ["PZ_BLOCK_GAME"])
+            self.assertEqual(
+                control["rollback"]["restored_rule_ids"],
+                ["PZ_BLOCK_VIDEO", "PZ_BLOCK_GAME"],
+            )
             self.assertEqual(
                 MultiRuleIKuaiHandler.write_actions,
-                ["up:2", "up:1", "down:2"],
+                ["up:2", "up:1", "down:1", "down:2"],
             )
             self.assertFalse(MultiRuleIKuaiHandler.rules[1]["enabled"])
             self.assertFalse(MultiRuleIKuaiHandler.rules[2]["enabled"])
@@ -323,6 +333,7 @@ class IKuaiControlTests(unittest.TestCase):
         }
         MultiRuleIKuaiHandler.omitted_tag = None
         MultiRuleIKuaiHandler.fail_up_id = None
+        MultiRuleIKuaiHandler.apply_then_fail_id = None
         MultiRuleIKuaiHandler.write_actions = []
         server = ThreadingHTTPServer(("127.0.0.1", 0), MultiRuleIKuaiHandler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -334,6 +345,7 @@ class IKuaiControlTests(unittest.TestCase):
                 refresh_probe = self.run_multi_rule_refresh
                 # Reuse the same config builder, then reset router state before planning.
                 refresh_probe(server, root)
+                shutil.rmtree(root / "data" / "home-control")
                 MultiRuleIKuaiHandler.rules[1]["enabled"] = False
                 MultiRuleIKuaiHandler.rules[2]["enabled"] = False
                 MultiRuleIKuaiHandler.write_actions = []
@@ -354,6 +366,7 @@ class IKuaiControlTests(unittest.TestCase):
                     text=True,
                     check=False,
                 )
+                self.assertFalse((root / "data" / "home-control").exists())
 
             self.assertEqual(result.returncode, 0, result.stderr)
             payload = json.loads(result.stdout)
@@ -387,6 +400,41 @@ class IKuaiControlTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("invalid choice", result.stderr)
+
+    def test_reconcile_rolls_back_rule_when_write_applies_but_response_fails(self):
+        MultiRuleIKuaiHandler.rules = {
+            1: {"tag_name": "video-rule", "enabled": False},
+            2: {"tag_name": "game-rule", "enabled": False},
+        }
+        MultiRuleIKuaiHandler.omitted_tag = None
+        MultiRuleIKuaiHandler.fail_up_id = None
+        MultiRuleIKuaiHandler.apply_then_fail_id = 1
+        MultiRuleIKuaiHandler.write_actions = []
+        server = ThreadingHTTPServer(("127.0.0.1", 0), MultiRuleIKuaiHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as temp_dir:
+                result = self.run_multi_rule_refresh(server, Path(temp_dir))
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            control = json.loads(result.stdout)["control"]
+            self.assertEqual(control["status"], "rolled_back")
+            self.assertEqual(control["changed_rule_ids"], [])
+            self.assertEqual(
+                control["rollback"]["restored_rule_ids"],
+                ["PZ_BLOCK_VIDEO", "PZ_BLOCK_GAME"],
+            )
+            self.assertEqual(
+                MultiRuleIKuaiHandler.write_actions,
+                ["up:2", "up:1", "down:1", "down:2"],
+            )
+            self.assertFalse(MultiRuleIKuaiHandler.rules[1]["enabled"])
+            self.assertFalse(MultiRuleIKuaiHandler.rules[2]["enabled"])
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
 
     def test_probe_authenticates_reads_firmware_and_never_outputs_credentials(self):
         FakeIKuaiHandler.errors = []

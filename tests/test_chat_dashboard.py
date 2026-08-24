@@ -214,6 +214,19 @@ class ChatDashboardTests(unittest.TestCase):
             )
             self.assertIn("今日解锁进度 **1/10**", dashboard["markdown"])
             self.assertIn("上次验证 **阻断中**", dashboard["markdown"])
+            html_path = root / "dashboard" / "minecraft" / "index.html"
+            rendered = self.run_dashboard(
+                data_dir,
+                "--at",
+                "2026-08-25T08:00:00+08:00",
+                "--minecraft-html",
+                str(html_path),
+                env={**os.environ, "PETER_ZHOU_CONFIG": str(config_path)},
+            )
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            markup = html_path.read_text(encoding="utf-8")
+            self.assertIn("今日解锁 1/10", markup)
+            self.assertIn("网络状态 阻断中", markup)
 
     def test_empty_dashboard_starts_with_onboarding_actions(self):
         with tempfile.TemporaryDirectory() as temp_dir:

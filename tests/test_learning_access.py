@@ -342,6 +342,56 @@ class LearningAccessTests(unittest.TestCase):
             self.assertIn("outside configured allowlist", rejected.stderr)
             self.assertEqual(state_path.read_text(encoding="utf-8"), before)
 
+    def test_fake_reconcile_supports_services_sharing_one_physical_rule(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            config_path = self.write_config(root, data_dir)
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+            for service in config["home_control"]["services"]:
+                service["ikuai_rule_id"] = "PZ_BLOCK_ENTERTAINMENT"
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+            decision_result = self.run_cli(
+                "evaluate",
+                "--config",
+                str(config_path),
+                "--at",
+                "2026-08-25T08:00:00+08:00",
+                "--json",
+            )
+            self.assertEqual(decision_result.returncode, 0, decision_result.stderr)
+            decision_path = root / "decision.json"
+            decision_path.write_text(decision_result.stdout, encoding="utf-8")
+            state_path = root / "fake-state.json"
+            state_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "home_control_fake_state.v1",
+                        "rules": {"PZ_BLOCK_ENTERTAINMENT": True},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = self.run_cli(
+                "reconcile",
+                "--config",
+                str(config_path),
+                "--decision",
+                str(decision_path),
+                "--adapter",
+                "fake",
+                "--state-file",
+                str(state_path),
+                "--json",
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(
+                payload["verified_rules"], {"PZ_BLOCK_ENTERTAINMENT": True}
+            )
+
     def test_grading_refresh_never_relocks_but_keyword_refresh_applies_full_policy(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

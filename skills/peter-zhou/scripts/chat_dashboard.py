@@ -651,10 +651,24 @@ def render_minecraft_dashboard_html(dashboard: dict[str, Any]) -> str:
     remaining = next_milestone - mastered
     reward_names = ("点亮红石灯塔", "解锁小黑补给箱", "修复知识传送门", "升起学科旗帜")
     reward_name = reward_names[(next_milestone // 3 - 1) % len(reward_names)]
+    access = dashboard.get("learning_access", {})
+    access_summary = ""
+    if access.get("status") == "configured":
+        state_label = {
+            "locked": "阻断中",
+            "unlocked": "已开放",
+            "unknown": "未验证",
+        }[access["last_verified_state"]]
+        access_summary = (
+            f"<span>今日解锁 {access['daily_mastery_delta']:g}/"
+            f"{access['daily_mastery_threshold']:g}</span>"
+            f"<span>网络状态 {state_label}</span>"
+        )
     replacements = {
         "{{total_wrong}}": str(total),
         "{{mastered_wrong}}": str(mastered),
         "{{total_mastery_score}}": f"{total_mastery_score:g}",
+        "{{learning_access_summary}}": access_summary,
         "{{unmastered_wrong}}": str(unmastered),
         "{{repeat_correction}}": str(overview["repeat_correction_count"]),
         "{{progress_percent}}": str(percent),

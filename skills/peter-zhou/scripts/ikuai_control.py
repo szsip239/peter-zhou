@@ -71,7 +71,7 @@ class IKuaiLocalAPI:
                 body = response.read().decode("utf-8")
         except HTTPError as exc:
             raise ValidationError(f"iKuai API returned HTTP {exc.code}") from exc
-        except URLError as exc:
+        except (URLError, TimeoutError, OSError) as exc:
             raise ValidationError("iKuai API is unreachable") from exc
         try:
             decoded = json.loads(body)
@@ -393,18 +393,18 @@ def reconcile_decision(config_path: Path, decision: dict[str, Any]) -> dict[str,
             "rollback": {"attempted": False, "restored_rule_ids": [], "failures": []},
         }
 
-    changed: list[dict[str, Any]] = []
+    attempted: list[dict[str, Any]] = []
     failure: dict[str, str] | None = None
     for item in operations:
         if item["action"] == "none":
             continue
+        attempted.append(item)
         try:
             client.call(
                 item["binding"]["func_name"],
                 item["action"],
                 {"id": item["row_id"]},
             )
-            changed.append(item)
         except ValidationError:
             failure = {
                 "phase": "apply",
@@ -430,10 +430,10 @@ def reconcile_decision(config_path: Path, decision: dict[str, Any]) -> dict[str,
                 break
 
     if failure is not None:
-        rollback = rollback_operations(client, changed)
+        rollback = rollback_operations(client, attempted)
         restored = set(rollback["restored_rule_ids"])
         remaining_changed = [
-            item["rule_id"] for item in changed if item["rule_id"] not in restored
+            item["rule_id"] for item in attempted if item["rule_id"] not in restored
         ]
         return {
             "schema_version": RESULT_SCHEMA_VERSION,
@@ -448,7 +448,7 @@ def reconcile_decision(config_path: Path, decision: dict[str, Any]) -> dict[str,
             "rollback": rollback,
         }
 
-    changed_rule_ids = [item["rule_id"] for item in changed]
+    changed_rule_ids = [item["rule_id"] for item in attempted]
     return {
         "schema_version": RESULT_SCHEMA_VERSION,
         "decision_id": decision.get("decision_id"),

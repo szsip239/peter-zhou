@@ -290,12 +290,14 @@ def notify(
         cleanup_reason = ""
         display_uri_verified = False
         notice_uri_assigned = False
+        temporary_uri_active: bool | None = None
         failure: dict[str, str] | None = None
         cleanup_failures: list[dict[str, str]] = []
         try:
             notice_uri = (
                 f"http://{local_address_for(host)}:{server.server_port}/{NOTICE_FILE_NAME}"
             )
+            notice_uri_assigned = True
             soap_call(
                 av_transport,
                 "SetAVTransportURI",
@@ -305,7 +307,6 @@ def notify(
                     "CurrentURIMetaData": didl_metadata(notice_uri, "Peter Zhou"),
                 },
             )
-            notice_uri_assigned = True
             soap_call(av_transport, "Play", {"InstanceID": 0, "Speed": 1})
             displayed_media = soap_call(
                 av_transport, "GetMediaInfo", {"InstanceID": 0}
@@ -374,6 +375,38 @@ def notify(
                     else:
                         restore_status = "stopped_notice_uri_retained"
                         cleanup_reason = "renderer_rejects_empty_uri"
+                try:
+                    final_media = soap_call(
+                        av_transport, "GetMediaInfo", {"InstanceID": 0}
+                    )
+                    final_transport = soap_call(
+                        av_transport, "GetTransportInfo", {"InstanceID": 0}
+                    )
+                    temporary_uri_active = (
+                        Path(urlparse(final_media.get("CurrentURI", "")).path).name
+                        == NOTICE_FILE_NAME
+                        and final_transport.get("CurrentTransportState")
+                        in {"PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"}
+                    )
+                    if temporary_uri_active:
+                        soap_call(av_transport, "Stop", {"InstanceID": 0})
+                        final_transport = soap_call(
+                            av_transport, "GetTransportInfo", {"InstanceID": 0}
+                        )
+                        temporary_uri_active = final_transport.get(
+                            "CurrentTransportState"
+                        ) in {"PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"}
+                        if temporary_uri_active:
+                            cleanup_failures.append(
+                                {
+                                    "phase": "final_verify",
+                                    "code": "temporary_notice_still_active",
+                                }
+                            )
+                except ValidationError:
+                    cleanup_failures.append(
+                        {"phase": "final_verify", "code": "dlna_final_verify_failed"}
+                    )
             server.shutdown()
             server.server_close()
             thread.join(timeout=2)
@@ -387,6 +420,7 @@ def notify(
         "display_seconds": display_seconds,
         "display_uri_verified": display_uri_verified,
         "temporary_uri_cleared": temporary_uri_cleared,
+        "temporary_uri_active": temporary_uri_active,
         "cleanup_reason": cleanup_reason,
         "cleanup_failures": cleanup_failures,
         "interrupted_current_playback": interrupted,

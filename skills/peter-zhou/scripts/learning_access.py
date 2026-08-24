@@ -88,7 +88,12 @@ def load_access_state(path: Path) -> dict[str, Any] | None:
     return state
 
 
-def evaluate(config_path: Path, at: str) -> dict[str, Any]:
+def evaluate(
+    config_path: Path,
+    at: str,
+    *,
+    persist_state: bool = True,
+) -> dict[str, Any]:
     data_dir, policy = load_runtime_policy(config_path)
     try:
         timezone = ZoneInfo(policy["timezone"])
@@ -106,16 +111,17 @@ def evaluate(config_path: Path, at: str) -> dict[str, Any]:
     else:
         day_start_total = float(previous_state["last_total_mastery_score"])
     daily_delta = round(max(0.0, total - day_start_total), 2)
-    atomic_write_json(
-        state_path,
-        {
-            "schema_version": ACCESS_STATE_SCHEMA_VERSION,
-            "local_date": local_date,
-            "day_start_mastery_score": day_start_total,
-            "last_total_mastery_score": total,
-            "updated_at": evaluation_time.isoformat(),
-        },
-    )
+    if persist_state:
+        atomic_write_json(
+            state_path,
+            {
+                "schema_version": ACCESS_STATE_SCHEMA_VERSION,
+                "local_date": local_date,
+                "day_start_mastery_score": day_start_total,
+                "last_total_mastery_score": total,
+                "updated_at": evaluation_time.isoformat(),
+            },
+        )
     threshold = float(policy["daily_mastery_threshold"])
     unlocked = daily_delta >= threshold
     desired_state = "unlocked" if unlocked else "locked"
@@ -263,38 +269,39 @@ def validate_decision_for_policy(
     if not isinstance(services, list):
         raise ValidationError("learning access decision services must be a list")
     configured = {
-        service["ikuai_rule_id"]: service
+        service["service_key"]: service
         for service in policy["services"]
     }
-    supplied_rule_ids = {
-        service.get("ikuai_rule_id")
+    supplied_service_keys = {
+        service.get("service_key")
         for service in services
         if isinstance(service, dict)
     }
     unknown = sorted(
-        rule_id
-        for rule_id in supplied_rule_ids
-        if isinstance(rule_id, str) and rule_id not in configured
+        service_key
+        for service_key in supplied_service_keys
+        if isinstance(service_key, str) and service_key not in configured
     )
     if unknown:
         raise ValidationError(
-            f"decision rule outside configured allowlist: {', '.join(unknown)}"
+            f"decision service outside configured allowlist: {', '.join(unknown)}"
         )
-    if supplied_rule_ids != set(configured):
-        raise ValidationError("decision must include every configured home-control rule")
+    if supplied_service_keys != set(configured):
+        raise ValidationError("decision must include every configured home-control service")
     validated: list[dict[str, Any]] = []
     for service in services:
         if not isinstance(service, dict):
             raise ValidationError("decision service must be an object")
-        rule_id = service.get("ikuai_rule_id")
-        expected = configured.get(rule_id)
+        expected = configured.get(service.get("service_key"))
         if expected is None:
-            raise ValidationError("decision rule outside configured allowlist")
+            raise ValidationError("decision service outside configured allowlist")
         if (
-            service.get("service_key") != expected["service_key"]
-            or service.get("scope") != "whole_lan"
+            service.get("scope") != "whole_lan"
+            or service.get("ikuai_rule_id") != expected["ikuai_rule_id"]
         ):
-            raise ValidationError(f"decision service does not match config: {rule_id}")
+            raise ValidationError(
+                f"decision service does not match config: {expected['service_key']}"
+            )
         if service.get("desired_access") not in {"allowed", "blocked"}:
             raise ValidationError("decision desired_access must be allowed or blocked")
         validated.append(service)
@@ -356,7 +363,7 @@ def reconcile_fake(
 
 
 def plan(config_path: Path, at: str) -> dict[str, Any]:
-    decision = evaluate(config_path, at)
+    decision = evaluate(config_path, at, persist_state=False)
     return {
         "schema_version": PLAN_SCHEMA_VERSION,
         "decision": decision,
@@ -485,7 +492,7 @@ def refresh_after_grading(
             None,
             awarded_points,
         )
-    except ValidationError as exc:
+    except (OSError, TimeoutError, ValidationError) as exc:
         return {
             "status": "failed",
             "reason_code": "home_control_error",

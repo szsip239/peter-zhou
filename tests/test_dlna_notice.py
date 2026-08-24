@@ -20,6 +20,7 @@ class FakeRendererHandler(BaseHTTPRequestHandler):
     transport_state = "PLAYING"
     reject_empty_uri = False
     fail_once_action: str | None = None
+    apply_then_fail_once_action: str | None = None
     failed_action = False
 
     def log_message(self, format: str, *args: object) -> None:
@@ -75,6 +76,13 @@ class FakeRendererHandler(BaseHTTPRequestHandler):
             type(self).current_uri = uri
             if uri.endswith("peter-zhou-notice.png"):
                 type(self).notice_bytes = urllib.request.urlopen(uri, timeout=2).read()
+            if (
+                action == type(self).apply_then_fail_once_action
+                and not type(self).failed_action
+            ):
+                type(self).failed_action = True
+                self.send_error(500)
+                return
             response = ""
         elif action == "GetMediaInfo":
             response = (
@@ -121,6 +129,7 @@ class DlnaNoticeTests(unittest.TestCase):
         FakeRendererHandler.transport_state = "PLAYING"
         FakeRendererHandler.reject_empty_uri = False
         FakeRendererHandler.fail_once_action = None
+        FakeRendererHandler.apply_then_fail_once_action = None
         FakeRendererHandler.failed_action = False
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), FakeRendererHandler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -191,6 +200,8 @@ class DlnaNoticeTests(unittest.TestCase):
                 "Stop",
                 "SetAVTransportURI",
                 "Play",
+                "GetMediaInfo",
+                "GetTransportInfo",
             ],
         )
 
@@ -289,6 +300,29 @@ class DlnaNoticeTests(unittest.TestCase):
         self.assertEqual(FakeRendererHandler.current_uri, "http://example.test/previous.mp4")
         self.assertIn("Stop", FakeRendererHandler.actions)
         self.assertEqual(FakeRendererHandler.actions.count("Play"), 2)
+
+    def test_notify_restores_when_set_uri_applies_but_response_fails(self):
+        FakeRendererHandler.apply_then_fail_once_action = "SetAVTransportURI"
+
+        result = self.run_cli(
+            "notify",
+            "--host",
+            "127.0.0.1",
+            "--description-url",
+            self.description_url,
+            "--state",
+            "unlocked",
+            "--display-seconds",
+            "1",
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status"], "failed")
+        self.assertEqual(payload["restore_status"], "restored_playing")
+        self.assertFalse(payload["temporary_uri_active"])
+        self.assertEqual(FakeRendererHandler.current_uri, "http://example.test/previous.mp4")
+        self.assertIn("Stop", FakeRendererHandler.actions)
 
 
 if __name__ == "__main__":
