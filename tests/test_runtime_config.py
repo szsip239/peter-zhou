@@ -124,6 +124,8 @@ class RuntimeConfigTests(unittest.TestCase):
             data_dir = root / "student-data"
             cache_dir = root / "source-cache"
             config_path = root / "config.json"
+            identity_file = root / "source_ed25519"
+            identity_file.write_text("test-only-key", encoding="utf-8")
 
             result = self.run_cli(
                 "init-ssh",
@@ -135,6 +137,8 @@ class RuntimeConfigTests(unittest.TestCase):
                 "C:\\StudentPapers",
                 "--cache-dir",
                 str(cache_dir),
+                "--identity-file",
+                str(identity_file),
                 "--data-dir",
                 str(data_dir),
                 "--json",
@@ -146,6 +150,9 @@ class RuntimeConfigTests(unittest.TestCase):
             self.assertEqual(payload["source"]["ssh_target"], "student@paper-host")
             self.assertEqual(payload["source"]["remote_directory"], "C:\\StudentPapers")
             self.assertEqual(payload["source"]["cache_directory"], str(cache_dir.resolve()))
+            self.assertEqual(
+                payload["source"]["identity_file"], str(identity_file.resolve())
+            )
             serialized = json.dumps(payload).lower()
             self.assertNotIn("password", serialized)
             self.assertNotIn("api_key", serialized)

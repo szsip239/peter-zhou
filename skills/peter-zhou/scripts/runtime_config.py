@@ -49,17 +49,25 @@ def build_config(source_dir: Path, data_dir: Path) -> dict[str, Any]:
 
 
 def build_ssh_config(
-    *, ssh_target: str, remote_dir: str, cache_dir: Path, data_dir: Path
+    *,
+    ssh_target: str,
+    remote_dir: str,
+    cache_dir: Path,
+    data_dir: Path,
+    identity_file: Path | None = None,
 ) -> dict[str, Any]:
+    source: dict[str, Any] = {
+        "type": "windows_ssh",
+        "ssh_target": ssh_target,
+        "remote_directory": remote_dir,
+        "cache_directory": str(cache_dir),
+    }
+    if identity_file is not None:
+        source["identity_file"] = str(identity_file)
     return {
         "schema_version": SCHEMA_VERSION,
         "data_dir": str(data_dir),
-        "source": {
-            "type": "windows_ssh",
-            "ssh_target": ssh_target,
-            "remote_directory": remote_dir,
-            "cache_directory": str(cache_dir),
-        },
+        "source": source,
     }
 
 
@@ -91,10 +99,15 @@ def initialize_ssh_config(
     cache_dir: Path,
     data_dir: Path,
     force: bool,
+    identity_file: Path | None = None,
 ) -> dict[str, Any]:
     config_path = normalized_path(config_path)
     cache_dir = normalized_path(cache_dir)
     data_dir = normalized_path(data_dir)
+    if identity_file is not None:
+        identity_file = normalized_path(identity_file)
+        if not identity_file.is_file():
+            raise ValidationError("SSH identity file not found")
     if not re.fullmatch(r"[A-Za-z0-9_.-]+@[A-Za-z0-9_.:-]+", ssh_target):
         raise ValidationError("ssh target must use user@host without shell characters")
     if not remote_dir or any(char in remote_dir for char in "\r\n"):
@@ -110,6 +123,7 @@ def initialize_ssh_config(
         remote_dir=remote_dir,
         cache_dir=cache_dir,
         data_dir=data_dir,
+        identity_file=identity_file,
     )
     atomic_write_json(config_path, config)
     config_path.chmod(0o600)
@@ -145,11 +159,19 @@ def load_config(config_path: Path) -> dict[str, Any]:
     if any(not isinstance(source.get(field), str) or not source[field] for field in required):
         raise ValidationError("windows_ssh source fields must be non-empty strings")
     cache_dir = normalized_path(Path(source["cache_directory"]))
+    identity_file = source.get("identity_file")
+    if identity_file is not None:
+        if not isinstance(identity_file, str) or not identity_file:
+            raise ValidationError("windows_ssh identity_file must be a non-empty string")
+        identity_file = normalized_path(Path(identity_file))
+        if not identity_file.is_file():
+            raise ValidationError("SSH identity file not found")
     return build_ssh_config(
         ssh_target=source["ssh_target"],
         remote_dir=source["remote_directory"],
         cache_dir=cache_dir,
         data_dir=data_dir,
+        identity_file=identity_file,
     )
 
 
@@ -175,6 +197,11 @@ def refresh_configured_source(
             data_dir=data_dir,
             retry_failed=retry_failed,
             now=now,
+            identity_file=(
+                Path(config["source"]["identity_file"])
+                if config["source"].get("identity_file")
+                else None
+            ),
         )
         remote["schema_version"] = "peter_zhou_source_refresh.v1"
         remote["source_type"] = "windows_ssh"
@@ -218,6 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
     init_ssh.add_argument("--ssh-target", required=True)
     init_ssh.add_argument("--remote-dir", required=True)
     init_ssh.add_argument("--cache-dir", type=Path, required=True)
+    init_ssh.add_argument("--identity-file", type=Path)
     init_ssh.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
     init_ssh.add_argument("--force", action="store_true")
     init_ssh.add_argument("--json", action="store_true")
@@ -252,6 +280,7 @@ def main() -> int:
                 cache_dir=args.cache_dir,
                 data_dir=args.data_dir,
                 force=args.force,
+                identity_file=args.identity_file,
             )
         elif args.command == "show":
             payload = load_config(args.config)

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -51,6 +52,7 @@ from workflow_store import (
     load_workflow,
     result_envelope,
     save_workflow,
+    validate_agent_model_identity,
     workflow_fingerprint,
     workflow_path,
 )
@@ -318,6 +320,10 @@ def advance_recognition_batch(data_dir: Path, run: dict[str, Any], now: str) -> 
     while index < len(manifest_paths):
         manifest_path = Path(manifest_paths[index])
         child_inputs = {"source_manifest_path": str(manifest_path)}
+        if run["inputs"].get("agent_model_identity"):
+            child_inputs["agent_model_identity"] = run["inputs"][
+                "agent_model_identity"
+            ]
         child, reused = new_run(
             data_dir,
             "paper_recognition",
@@ -386,6 +392,45 @@ def recognition_batch_start(
     advance_recognition_batch(data_dir, run, now)
 
 
+def reconcile_completed_batch_child(
+    data_dir: Path,
+    run: dict[str, Any],
+    now: str,
+) -> bool:
+    if run["status"] == "completed":
+        return False
+    child_id = run["inputs"].get("current_child_workflow_id")
+    if not isinstance(child_id, str):
+        return False
+    child = load_workflow(data_dir, child_id)
+    if not batch_child_is_terminal(child):
+        return False
+
+    manifest_paths = run["inputs"]["source_manifest_paths"]
+    index = int(run["inputs"]["current_manifest_index"])
+    if index >= len(manifest_paths):
+        raise ValidationError("recognition batch manifest index is out of range")
+    manifest_path = Path(manifest_paths[index])
+    if child["inputs"].get("source_manifest_path") != str(manifest_path):
+        raise ValidationError("recognition batch child does not match current manifest")
+    recorded_child_ids = {
+        item.get("child_workflow_id")
+        for item in run["inputs"]["batch_items"]
+        if isinstance(item, dict)
+    }
+    if child_id not in recorded_child_ids:
+        run["inputs"]["batch_items"].append(
+            batch_item(
+                child,
+                manifest_path,
+                reused=bool(run["inputs"].get("current_child_reused")),
+            )
+        )
+    run["inputs"]["current_manifest_index"] = index + 1
+    advance_recognition_batch(data_dir, run, now)
+    return True
+
+
 def resume_recognition_child(
     data_dir: Path,
     child: dict[str, Any],
@@ -416,6 +461,8 @@ def resume_recognition_batch(
     agent_output: Path,
     now: str,
 ) -> None:
+    if reconcile_completed_batch_child(data_dir, run, now):
+        return
     child_id = run["inputs"].get("current_child_workflow_id")
     if not isinstance(child_id, str):
         raise ValidationError("recognition batch is missing current child workflow")
@@ -887,8 +934,18 @@ def start_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     else:
         raise ValidationError(f"workflow kind is not implemented yet: {args.kind}")
 
+    agent_model_identity = args.agent_model_identity or os.environ.get(
+        "PETER_ZHOU_AGENT_MODEL_IDENTITY"
+    )
+    if agent_model_identity:
+        inputs["agent_model_identity"] = validate_agent_model_identity(
+            agent_model_identity
+        )
+
     run, reused = new_run(args.data_dir, args.kind, inputs, args.now, args.refresh)
     if reused:
+        if args.kind == "paper_recognition_batch":
+            reconcile_completed_batch_child(args.data_dir, run, args.now)
         return run, True
     if args.kind == "paper_recognition":
         recognition_start(args.data_dir, run)
@@ -1665,6 +1722,11 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     run = load_workflow(args.data_dir, args.workflow_id)
     if run["status"] == "completed":
         return run, True
+    if (
+        run["workflow_kind"] == "paper_recognition_batch"
+        and reconcile_completed_batch_child(args.data_dir, run, args.now)
+    ):
+        return run, False
     if run["status"] == "waiting_for_agent" and (
         args.agent_output is not None or args.skip_optional_asset
     ):
@@ -2275,6 +2337,7 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("--knowledge-practice", type=Path)
     start.add_argument("--candidate", type=Path)
     start.add_argument("--max-wrong", type=int, default=10)
+    start.add_argument("--agent-model-identity")
     start.add_argument("--now", default="")
     start.add_argument("--refresh", action="store_true")
     start.add_argument("--json", action="store_true")

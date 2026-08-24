@@ -40,7 +40,7 @@
 
 ## Running Agent Workflows
 
-1. Use `skills/peter-zhou/scripts/workflow.py start/status/resume/list` for the normal path. Use the read-only `metrics` command for performance diagnosis. Lower-level CLIs remain diagnostic and repair adapters.
+1. Use `skills/peter-zhou/scripts/workflow.py start/status/resume/list` for the normal path. Pass the actual running Agent/model on every new start as `--agent-model-identity <agent:model>`; the safe stable identifier isolates model-owned cache entries and is inherited by batch children. `PETER_ZHOU_AGENT_MODEL_IDENTITY` is the private host-level alternative. Legacy calls without either retain their historical fingerprint. Use the read-only `metrics` command for performance diagnosis. Lower-level CLIs remain diagnostic and repair adapters.
 2. Read only the returned `workflow_result.v1.next_action`. The Agent performs the named vision, grading, teaching, or image task and returns exactly the required schema.
 3. Reuse an existing run with the same fingerprint. Use `--refresh` only when the user explicitly requests regeneration or replacement.
 4. Workflow manifests under `data/workflows/` contain operational refs and statuses only. Do not add learning-session, aggregate-progress, or hidden-answer content to them.
@@ -66,13 +66,13 @@
 12. Have the model return a structured `RecognitionResult`; task-relevant 加点/着重号/直线/波浪线 must be represented in `text_marks[]` with exact field/text/occurrence/style. Do not let the model directly edit durable JSON files.
 13. Present the batch summary after intake and keep every child workflow's review-report ref available for user审核. Returned-paper semantic grading uses canonical JSON only; it does not reopen the full issued PDF.
 14. Keep the intermediate recognition result under `data/recognition-runs/<paper_id>/recognition-result.json` for debugging.
-15. Mark failed source documents as `failed` with error details, continue processing remaining files, and report completed/failed/needs-review child refs. Restarting the same batch resumes its unfinished child without repeating completed model calls; use `--refresh` only for an explicit rerun. Successful returned-scan grading marks the source and manifest `processed` and the correction paper `answered`.
+15. Mark failed source documents as `failed` with error details, continue processing remaining files, and report completed/failed/needs-review child refs. Restarting the same batch resumes its unfinished child without repeating completed model calls. If the child run reached a terminal state before the parent was saved, repeated `start` or parent `resume` first reconciles the durable child and advances exactly once. Use `--refresh` only for an explicit rerun. Successful returned-scan grading marks the source and manifest `processed` and the correction paper `answered`.
 16. Immediately present the returned review report as the next skill step for user审核. Regenerate it with `intake_recognition.py review-report` when needed, apply user corrections with `intake_recognition.py apply-review`, and repair bad crop coordinates with `intake_recognition.py repair-crops`.
 
 ### Optional Windows SSH Source Contract
 
 - `ssh_source_sync.py` is optional and never used by a normal single-machine installation. Authentication comes from an optional private-config `identity_file` path, standard SSH configuration, or runtime `SSHPASS`; Peter Zhou never stores password or private-key contents. When an identity path is configured, the adapter uses only that key in non-interactive public-key mode.
-- The adapter inventories supported top-level files over SSH, compares by file name with `data/source-documents.json`, and downloads only files that still need preparation into an ignored caller-selected cache.
+- The adapter inventories supported top-level files over SSH, compares by file name with `data/source-documents.json`, and downloads only files that still need preparation into an ignored caller-selected cache. Transport failures expose only a stable stage code, exit code, and retryability; raw SSH/SCP stderr, host names, account names, remote directories, and identity-file paths are never returned.
 - `processed` and `confirmed` files are not downloaded. `failed` files are skipped unless `--retry-failed` is explicit. Existing cached pending files may be prepared without downloading again.
 - The adapter calls the existing source queue, so PDF rendering, document/page images, manifests, per-file rendering failures, and retry counters keep one implementation.
 - A no-pending refresh is successful and returns `downloaded=0`, `manifest_count=0`. Transport/download failures are reported structurally and do not expose credentials.

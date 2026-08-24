@@ -22,7 +22,21 @@ from validate_record import ValidationError, validate_source_document
 ADAPTER_TIMEOUT_SECONDS = 90
 
 
-def transport_command(binary: str) -> list[str]:
+def transport_command(binary: str, identity_file: Path | None = None) -> list[str]:
+    if identity_file is not None:
+        return [
+            binary,
+            "-i",
+            str(identity_file),
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "PreferredAuthentications=publickey",
+            "-o",
+            "PasswordAuthentication=no",
+            "-o",
+            "IdentitiesOnly=yes",
+        ]
     sshpass = shutil.which("sshpass")
     if not sshpass:
         user_local_sshpass = Path.home() / ".local" / "bin" / "sshpass"
@@ -61,9 +75,13 @@ def encoded_inventory_command(remote_dir: str) -> str:
     return base64.b64encode(script.encode("utf-16le")).decode("ascii")
 
 
-def remote_inventory(ssh_target: str, remote_dir: str) -> list[dict[str, Any]]:
+def remote_inventory(
+    ssh_target: str,
+    remote_dir: str,
+    identity_file: Path | None = None,
+) -> list[dict[str, Any]]:
     command = [
-        *transport_command("ssh"),
+        *transport_command("ssh", identity_file),
         "-o",
         "StrictHostKeyChecking=accept-new",
         "-o",
@@ -87,8 +105,10 @@ def remote_inventory(ssh_target: str, remote_dir: str) -> list[dict[str, Any]]:
             f"adapter_timeout: remote inventory exceeded {ADAPTER_TIMEOUT_SECONDS}s; retryable=true"
         ) from exc
     if result.returncode != 0:
-        detail = result.stderr.strip() or f"exit {result.returncode}"
-        raise ValidationError(f"remote inventory failed: {detail}")
+        raise ValidationError(
+            f"remote_inventory_failed: SSH source inventory failed; "
+            f"exit={result.returncode}; retryable=true"
+        )
     try:
         payload = json.loads(result.stdout or "[]")
     except json.JSONDecodeError as exc:
@@ -123,12 +143,13 @@ def download_remote_file(
     remote_dir: str,
     file_name: str,
     destination: Path,
+    identity_file: Path | None = None,
 ) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(destination.suffix + ".part")
     partial.unlink(missing_ok=True)
     command = [
-        *transport_command("scp"),
+        *transport_command("scp", identity_file),
         "-o",
         "StrictHostKeyChecking=accept-new",
         "-o",
@@ -151,8 +172,10 @@ def download_remote_file(
         ) from exc
     if result.returncode != 0:
         partial.unlink(missing_ok=True)
-        detail = result.stderr.strip() or f"exit {result.returncode}"
-        raise ValidationError(f"remote download failed for {file_name}: {detail}")
+        raise ValidationError(
+            f"remote_download_failed: download failed for {file_name}; "
+            f"exit={result.returncode}; retryable=true"
+        )
     if not partial.is_file():
         raise ValidationError(f"remote download produced no file for {file_name}")
     partial.replace(destination)
@@ -174,8 +197,9 @@ def refresh_remote_sources(
     data_dir: Path,
     retry_failed: bool,
     now: str,
+    identity_file: Path | None = None,
 ) -> dict[str, Any]:
-    inventory = remote_inventory(ssh_target, remote_dir)
+    inventory = remote_inventory(ssh_target, remote_dir, identity_file)
     existing = {
         record["file_name"]: record
         for record in load_store(data_dir / "source-documents.json")
@@ -198,7 +222,13 @@ def refresh_remote_sources(
         if destination.is_file():
             continue
         try:
-            download_remote_file(ssh_target, remote_dir, name, destination)
+            download_remote_file(
+                ssh_target,
+                remote_dir,
+                name,
+                destination,
+                identity_file,
+            )
             downloaded += 1
         except ValidationError as exc:
             download_failures.append({"file_name": name, "error": str(exc)})
@@ -239,11 +269,17 @@ def main() -> int:
     refresh.add_argument("--remote-dir", required=True)
     refresh.add_argument("--cache-dir", required=True, type=Path)
     refresh.add_argument("--data-dir", required=True, type=Path)
+    refresh.add_argument("--identity-file", type=Path)
     refresh.add_argument("--retry-failed", action="store_true")
     refresh.add_argument("--now", default="")
     refresh.add_argument("--json", action="store_true")
     args = parser.parse_args()
     try:
+        identity_file = args.identity_file
+        if identity_file is not None:
+            identity_file = identity_file.expanduser().resolve()
+            if not identity_file.is_file():
+                raise ValidationError("SSH identity file not found")
         summary = refresh_remote_sources(
             ssh_target=args.ssh_target,
             remote_dir=args.remote_dir,
@@ -251,6 +287,7 @@ def main() -> int:
             data_dir=args.data_dir,
             retry_failed=args.retry_failed,
             now=args.now,
+            identity_file=identity_file,
         )
     except ValidationError as exc:
         print(f"ssh-source-sync: {exc}", file=sys.stderr)

@@ -99,6 +99,40 @@ class SshSourceSyncTests(unittest.TestCase):
             self.assertIn("PubkeyAuthentication=no", joined)
             self.assertIn("KbdInteractiveAuthentication=no", joined)
 
+    def test_identity_transport_uses_only_the_configured_identity(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bin_dir, _ = self.prepare_fake_transport(root, [])
+            identity_file = root / "source_ed25519"
+            identity_file.write_text("test-only-key", encoding="utf-8")
+            auth_log = root / "ssh-args.json"
+            ssh = bin_dir / "ssh"
+            ssh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                f"Path({str(auth_log)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+                "print('[]')\n",
+                encoding="utf-8",
+            )
+            ssh.chmod(0o755)
+
+            result = self.run_refresh(
+                root,
+                bin_dir,
+                "--identity-file",
+                str(identity_file),
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = json.loads(auth_log.read_text(encoding="utf-8"))
+            joined = " ".join(args)
+            self.assertIn(f"-i {identity_file.resolve()}", joined)
+            self.assertIn("BatchMode=yes", joined)
+            self.assertIn("PreferredAuthentications=publickey", joined)
+            self.assertIn("PasswordAuthentication=no", joined)
+            self.assertIn("IdentitiesOnly=yes", joined)
+
     def test_refresh_downloads_only_new_remote_files_and_prepares_queue(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -180,14 +214,58 @@ class SshSourceSyncTests(unittest.TestCase):
             bin_dir = root / "bin"
             bin_dir.mkdir()
             ssh = bin_dir / "ssh"
-            ssh.write_text("#!/bin/sh\necho transport-failed >&2\nexit 23\n", encoding="utf-8")
+            ssh.write_text(
+                "#!/bin/sh\n"
+                "echo 'ssh target private-user@internal-source.invalid identity /home/private-user/.ssh/source_key failed' >&2\n"
+                "exit 23\n",
+                encoding="utf-8",
+            )
             ssh.chmod(0o755)
 
             result = self.run_refresh(root, bin_dir)
 
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("remote inventory failed", result.stderr)
+            self.assertIn("remote_inventory_failed", result.stderr)
+            self.assertIn("exit=23", result.stderr)
+            self.assertNotIn("internal-source.invalid", result.stderr)
+            self.assertNotIn("private-user@", result.stderr)
+            self.assertNotIn("/home/private-user", result.stderr)
+            self.assertLess(len(result.stderr), 200)
             self.assertFalse((root / "data" / "source-documents.json").exists())
+
+    def test_refresh_redacts_remote_download_transport_details(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bin_dir, _ = self.prepare_fake_transport(
+                root,
+                [
+                    {
+                        "name": "paper.jpg",
+                        "size": 1234,
+                        "last_write_time": "2026-07-12T11:00:00",
+                    }
+                ],
+            )
+            scp = bin_dir / "scp"
+            scp.write_text(
+                "#!/bin/sh\n"
+                "echo 'scp private-user@internal-source.invalid:/secret via /home/private-user/.ssh/source_key failed' >&2\n"
+                "exit 17\n",
+                encoding="utf-8",
+            )
+            scp.chmod(0o755)
+
+            result = self.run_refresh(root, bin_dir)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["download_failed"], 1)
+            error = summary["download_failures"][0]["error"]
+            self.assertIn("remote_download_failed", error)
+            self.assertIn("exit=17", error)
+            self.assertNotIn("internal-source.invalid", error)
+            self.assertNotIn("private-user@", error)
+            self.assertNotIn("/home/private-user", error)
 
 
 if __name__ == "__main__":
