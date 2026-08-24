@@ -255,6 +255,7 @@ class KnowledgeOverviewTests(unittest.TestCase):
             self.assertEqual(overview["total_wrong_count"], 2)
             self.assertEqual(overview["mastered_wrong_count"], 1)
             self.assertEqual(overview["unmastered_wrong_count"], 1)
+            self.assertEqual(overview["total_mastery_score"], 1.0)
             self.assertEqual(overview["learning_progress"], 0.5)
             self.assertEqual(overview["subjects"]["math"]["wrong_count"], 2)
             self.assertEqual(overview["weak_tags"][0]["tag"], "integer addition")

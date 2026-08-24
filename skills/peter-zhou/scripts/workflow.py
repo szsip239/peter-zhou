@@ -21,6 +21,7 @@ from agent_chat_review import (
 )
 from intake_recognition import ingest_recognition_result, mark_source_failed
 from json_store import atomic_write_bytes, atomic_write_json, atomic_write_text, load_store
+from learning_access import refresh_after_grading
 from mastery import mastery_score
 from mistake_repository import get_mistake
 from recognize_manifest import (
@@ -535,6 +536,19 @@ def resolved_grading_result_path(
         output,
     )
     return output
+
+
+def refresh_learning_access_after_grading(
+    data_dir: Path,
+    grading_summary: dict[str, Any],
+    now: str,
+) -> dict[str, Any]:
+    awarded_points = sum(
+        change["points_awarded"]
+        for item in grading_summary["items"]
+        for change in item["mastery_changes"]
+    )
+    return refresh_after_grading(data_dir, now, awarded_points)
 
 
 def answer_grading_start(data_dir: Path, run: dict[str, Any]) -> None:
@@ -1477,6 +1491,9 @@ def resume_returned_scan_grading(
         run["inputs"]["submission_id"],
         grading_result_path,
     )
+    learning_access = refresh_learning_access_after_grading(
+        data_dir, summary["grading_summary"], now
+    )
     complete_returned_correction_paper(data_dir, run, now)
     run.update(
         {
@@ -1489,6 +1506,7 @@ def resume_returned_scan_grading(
                 {"kind": "processed_submission", "ref": summary["processed_ref"]},
             ],
             "result_summary": summary["grading_summary"],
+            "learning_access": learning_access,
             "updated_at": now,
         }
     )
@@ -1501,6 +1519,9 @@ def resume_answer_grading(data_dir: Path, run: dict[str, Any], agent_output: Pat
         run["inputs"]["submission_id"],
         grading_result_path,
     )
+    learning_access = refresh_learning_access_after_grading(
+        data_dir, summary["grading_summary"], now
+    )
     run.update(
         {
             "status": "completed",
@@ -1512,6 +1533,7 @@ def resume_answer_grading(data_dir: Path, run: dict[str, Any], agent_output: Pat
                 {"kind": "processed_submission", "ref": summary["processed_ref"]},
             ],
             "result_summary": summary["grading_summary"],
+            "learning_access": learning_access,
             "error": None,
             "updated_at": now,
         }
@@ -2033,6 +2055,9 @@ def finish_chat_item_grading(
 ) -> None:
     submission_id = run["inputs"]["pending_submission_id"]
     summary = apply_grading(data_dir, submission_id, grading_path)
+    run["learning_access"] = refresh_learning_access_after_grading(
+        data_dir, summary["grading_summary"], now
+    )
     processed_path = data_dir / summary["processed_ref"]
     processed = json.loads(processed_path.read_text(encoding="utf-8"))
     grade = processed["grading_result"]["items"][0]

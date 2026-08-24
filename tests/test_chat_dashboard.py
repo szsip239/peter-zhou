@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -29,7 +30,12 @@ SOURCE_FIXTURE = (
 
 
 class ChatDashboardTests(unittest.TestCase):
-    def run_dashboard(self, data_dir: Path, *extra: str) -> subprocess.CompletedProcess[str]:
+    def run_dashboard(
+        self,
+        data_dir: Path,
+        *extra: str,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
                 sys.executable,
@@ -44,6 +50,7 @@ class ChatDashboardTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
 
     def prepare_data(self, root: Path) -> Path:
@@ -96,6 +103,7 @@ class ChatDashboardTests(unittest.TestCase):
             self.assertIn("🧭 Peter Zhou 学习驾驶舱", markdown)
             self.assertIn("错题 **2**", markdown)
             self.assertIn("已掌握 **1**", markdown)
+            self.assertIn("掌握总分 **1**", markdown)
             self.assertIn("学习进度 **50%**", markdown)
             self.assertIn("📐 数学", markdown)
             self.assertIn("integer addition", markdown)
@@ -110,6 +118,7 @@ class ChatDashboardTests(unittest.TestCase):
 
             dashboard = json.loads(self.run_dashboard(data_dir, "--json").stdout)
             self.assertEqual(dashboard["markdown"], markdown)
+            self.assertEqual(dashboard["overview"]["total_mastery_score"], 1.0)
             correction = next(
                 action
                 for action in dashboard["actions"]
@@ -131,6 +140,80 @@ class ChatDashboardTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(correction["prompt"], "按掌握度从低到高生成订正卷")
+
+    def test_dashboard_reads_learning_access_progress_without_router_calls(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_data(root)
+            source_dir = root / "papers"
+            source_dir.mkdir()
+            config_path = root / "config.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "peter_zhou_runtime_config.v1",
+                        "data_dir": str(data_dir),
+                        "source": {"type": "local", "directory": str(source_dir)},
+                        "home_control": {
+                            "schema_version": "peter_zhou_home_control_config.v1",
+                            "enabled": True,
+                            "timezone": "Asia/Shanghai",
+                            "daily_mastery_threshold": 10.0,
+                            "services": [
+                                {
+                                    "service_key": "entertainment",
+                                    "scope": "whole_lan",
+                                    "ikuai_rule_id": "PZ_BLOCK_ENTERTAINMENT",
+                                }
+                            ],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            state_dir = data_dir / "home-control"
+            state_dir.mkdir()
+            (state_dir / "learning-access-state.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "learning_access_state.v1",
+                        "local_date": "2026-08-25",
+                        "day_start_mastery_score": 0.0,
+                        "last_total_mastery_score": 1.0,
+                        "updated_at": "2026-08-25T07:00:00+08:00",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (state_dir / "home-control-state.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": "home_control_state.v1",
+                        "last_verified_state": "locked",
+                        "last_verified_at": "2026-08-25T07:00:00+08:00",
+                        "last_control_status": "verified",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = self.run_dashboard(
+                data_dir,
+                "--at",
+                "2026-08-25T08:00:00+08:00",
+                "--json",
+                env={**os.environ, "PETER_ZHOU_CONFIG": str(config_path)},
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            dashboard = json.loads(result.stdout)
+            self.assertEqual(dashboard["learning_access"]["daily_mastery_delta"], 1.0)
+            self.assertEqual(dashboard["learning_access"]["remaining_points"], 9.0)
+            self.assertEqual(
+                dashboard["learning_access"]["last_verified_state"], "locked"
+            )
+            self.assertIn("今日解锁进度 **1/10**", dashboard["markdown"])
+            self.assertIn("上次验证 **阻断中**", dashboard["markdown"])
 
     def test_empty_dashboard_starts_with_onboarding_actions(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -377,6 +460,7 @@ class ChatDashboardTests(unittest.TestCase):
             markup = output_path.read_text(encoding="utf-8")
             self.assertIn("知识世界", markup)
             self.assertIn("已修复 1 / 2", markup)
+            self.assertIn("掌握总分 1", markup)
             self.assertIn("再次订正 0", markup)
             self.assertIn("数学红石矿区", markup)
             self.assertIn("integer addition", markup)

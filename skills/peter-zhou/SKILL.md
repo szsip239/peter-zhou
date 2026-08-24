@@ -16,6 +16,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 - `correction-practice/` — generate printable correction papers and record returned-paper grading results.
 - `knowledge-learning/` — create reusable first-principles HTML learning pages for weak knowledge tags.
 - `overview/` — compute progress, mastery, weak-tag, and recent-activity reports.
+- `home-control/` — evaluate optional daily mastery access, run the fixed `网络`/`阻断` policy, and send transition-only DLNA notices.
 - `tv-display/` — project a validated Dashboard, ExplanationPage, or KnowledgeModule through Home Hub; use the old native/browser path only for explicit rollback.
 - `references/issue-reporting.md` — report confirmed product defects or feature requests from an installed user host to the project Issue tracker.
 
@@ -41,6 +42,13 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 8. Use `scripts/data_doctor.py audit|storage|prune-cache` for read-only diagnostics. Cache pruning is dry-run unless `--apply` is explicit.
 9. Prefer the smallest verifiable slice and run the relevant validator or test before reporting completion.
 10. When the user reports a Peter Zhou malfunction, first distinguish a product defect from normal mistake-review correction or source-data uncertainty. For a confirmed product problem, follow `references/issue-reporting.md`; do not improvise an Issue body or upload student artifacts.
+
+## Learning Access
+
+- Route a message containing `网络` or `阻断` to `home-control/` and run only `learning_access.py refresh --trigger keyword`. The script derives the result from canonical mastery and fixed private policy; the user cannot choose lock/unlock state, rules, targets, row ids, or desired access.
+- Never expose grading points through a CLI argument. The workflow invokes the internal unlock-only hook only after grading has been durably applied, using the exact script-returned `points_awarded` values.
+- Dashboard rendering is read-only. It may show total mastery, daily delta, remaining points, and last verified state, but it never calls iKuai or DLNA.
+- `ikuai_control.py probe/status` and `dlna_notice.py probe/notify` are administrator diagnostics, not student actions.
 
 ## Chat Dashboard
 
