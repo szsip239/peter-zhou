@@ -105,6 +105,68 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             check=False,
         )
 
+    def run_prepare_grading(
+        self,
+        data_dir: Path,
+        submission_id: str,
+        prompt_path: Path,
+        preparation_path: Path,
+        now: str = "2026-07-26T12:00:00+08:00",
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SUBMISSION_INTAKE),
+                "prepare-grading",
+                "--data-dir",
+                str(data_dir),
+                "--submission-id",
+                submission_id,
+                "--prompt-output",
+                str(prompt_path),
+                "--preparation-output",
+                str(preparation_path),
+                "--now",
+                now,
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def run_merge_grading(
+        self,
+        data_dir: Path,
+        submission_id: str,
+        preparation_path: Path,
+        agent_result_path: Path,
+        output_path: Path,
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SUBMISSION_INTAKE),
+                "merge-grading",
+                "--data-dir",
+                str(data_dir),
+                "--submission-id",
+                submission_id,
+                "--preparation",
+                str(preparation_path),
+                "--agent-result",
+                str(agent_result_path),
+                "--output",
+                str(output_path),
+                "--json",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
     def run_apply_grading(
         self,
         data_dir: Path,
@@ -211,6 +273,54 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             self.assertTrue((data_dir / "answer-submissions" / "processed").is_dir())
             self.assertTrue((data_dir / "answer-submissions" / "failed").is_dir())
 
+    def test_reimport_of_processed_submission_is_idempotent_without_recreating_inbox(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T21:20:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": item["submission_item_id"],
+                        "is_correct": True,
+                        "grading_notes": "正确。",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                    for item in bundle["items"]
+                ],
+            }
+            grading_path = root / "grading.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+            applied = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+
+            repeated = self.run_import(data_dir, bundle_path)
+
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            payload = json.loads(repeated.stdout)
+            self.assertEqual(payload["status"], "processed")
+            self.assertTrue(payload["reused"])
+            self.assertFalse(
+                (data_dir / "answer-submissions" / "inbox" / f"{bundle['submission_id']}.json").exists()
+            )
+            conflicting = dict(bundle)
+            conflicting["items"] = [dict(item) for item in bundle["items"]]
+            conflicting["items"][0]["student_answer"] = "different answer"
+            conflict_path = root / "conflicting-submission.json"
+            conflict_path.write_text(json.dumps(conflicting), encoding="utf-8")
+            rejected = self.run_import(data_dir, conflict_path)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("identity conflict", rejected.stderr)
+
     def test_import_rejects_inline_practice_answer_leakage(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -306,6 +416,343 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             self.assertNotIn("mistake-crops/private-source.png", prompt)
             self.assertNotIn('"correction"', prompt)
             self.assertNotIn("original_attempts", prompt)
+
+    def test_prepare_grading_autogrades_exact_database_answer_and_prompts_only_unresolved(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            self.prepare_practice_bank(data_dir)
+            bundle = self.correction_paper_bundle()
+            bundle["submission_source"] = "correction_paper_scan"
+            bundle["source_artifact"]["returned_file_ref"] = "/tmp/returned-paper.pdf"
+            bundle["items"][0]["student_answer"] = "还需要核实"
+            bundle["items"][1]["student_answer"] = " ７ "
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading-prompt.md"
+            preparation_path = root / "grading-preparation.json"
+
+            prepared = self.run_prepare_grading(
+                data_dir,
+                bundle["submission_id"],
+                prompt_path,
+                preparation_path,
+            )
+
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            summary = json.loads(prepared.stdout)
+            self.assertTrue(summary["requires_agent"])
+            self.assertEqual(summary["deterministic_correct_count"], 1)
+            self.assertEqual(summary["unresolved_item_ids"], ["item-0001"])
+            preparation = json.loads(preparation_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                preparation["deterministic_items"][0]["grading_source"],
+                "script_exact_match",
+            )
+            prompt = prompt_path.read_text(encoding="utf-8")
+            self.assertIn('"submission_item_id": "item-0001"', prompt)
+            self.assertNotIn('"submission_item_id": "item-0002"', prompt)
+            self.assertNotIn('"expected_answer": "7"', prompt)
+            self.assertIn(
+                "do not OCR, reopen, or re-derive the issued paper",
+                prompt,
+            )
+            self.assertIn(
+                "answer-extraction step already",
+                prompt,
+            )
+            self.assertIn(
+                "archived grading target itself is incomplete",
+                prompt,
+            )
+
+    def test_inline_explanation_practice_uses_rendered_position_key_and_awards_mastery(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            explanation_dir = data_dir / "explanations"
+            explanation_dir.mkdir()
+            (explanation_dir / "math.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "explanation_id": "explanation-math-0001",
+                            "wrong_question_id": "math-0001",
+                            "summary": "理解数量合并。",
+                            "transfer_practice_questions": [
+                                {
+                                    "question": "计算 2 + 1。",
+                                    "expected_answer": "3",
+                                    "solution_notes": "两个单位再加一个单位。",
+                                    "difficulty_tier": "near_transfer",
+                                }
+                            ],
+                            "interactive_checks": [],
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            bundle = self.valid_bundle()
+            bundle["items"] = [bundle["items"][0]]
+            bundle["items"][0].update(
+                {
+                    "question_snapshot": "计算 2 + 1。",
+                    "student_answer": "3",
+                }
+            )
+            bundle["items"][0]["grading_ref"]["inline_practice_key"] = "transfer-0001"
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(
+                json.dumps(bundle, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            preparation_path = root / "grading-preparation.json"
+
+            prepared = self.run_prepare_grading(
+                data_dir,
+                bundle["submission_id"],
+                root / "grading-prompt.md",
+                preparation_path,
+            )
+
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            prepared_summary = json.loads(prepared.stdout)
+            self.assertFalse(prepared_summary["requires_agent"])
+            self.assertEqual(prepared_summary["deterministic_correct_count"], 1)
+            preparation = json.loads(preparation_path.read_text(encoding="utf-8"))
+            grading_path = root / "grading-result.json"
+            grading_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "answer_grading_result.v1",
+                        "submission_id": bundle["submission_id"],
+                        "graded_at": "2026-07-26T12:01:00+08:00",
+                        "items": preparation["deterministic_items"],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+            applied = self.run_apply_grading(
+                data_dir,
+                bundle["submission_id"],
+                grading_path,
+            )
+
+            self.assertEqual(applied.returncode, 0, applied.stderr)
+            applied_summary = json.loads(applied.stdout)
+            mastery_change = applied_summary["grading_summary"]["items"][0][
+                "mastery_changes"
+            ][0]
+            self.assertEqual(mastery_change["points_awarded"], 1.0)
+            record = json.loads(
+                (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
+            )[0]
+            self.assertEqual(record["correction"]["similar_practice_count"], 1)
+            self.assertEqual(record["correction"]["similar_correct_count"], 1)
+
+    def test_prepare_grading_autogrades_short_answer_with_terminal_period_difference(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            self.prepare_practice_bank(data_dir)
+            practice_path = data_dir / "practice-questions" / "math.json"
+            practice = json.loads(practice_path.read_text(encoding="utf-8"))
+            practice[0]["expected_answer"] = "Three times."
+            practice_path.write_text(
+                json.dumps(practice, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            bundle = self.correction_paper_bundle()
+            bundle["items"] = [bundle["items"][1]]
+            bundle["items"][0]["student_answer"] = "three times"
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(
+                json.dumps(bundle, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading-prompt.md"
+            preparation_path = root / "grading-preparation.json"
+
+            prepared = self.run_prepare_grading(
+                data_dir,
+                bundle["submission_id"],
+                prompt_path,
+                preparation_path,
+            )
+
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            summary = json.loads(prepared.stdout)
+            self.assertFalse(summary["requires_agent"])
+            self.assertEqual(summary["deterministic_correct_count"], 1)
+            preparation = json.loads(preparation_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                preparation["deterministic_items"][0]["grading_source"],
+                "script_short_answer_match",
+            )
+
+    def test_prepare_grading_autogrades_equivalent_decimal_and_fraction(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            self.prepare_practice_bank(data_dir)
+            practice_path = data_dir / "practice-questions" / "math.json"
+            practice = json.loads(practice_path.read_text(encoding="utf-8"))
+            practice[0]["expected_answer"] = "13/2"
+            practice_path.write_text(
+                json.dumps(practice, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            bundle = self.correction_paper_bundle()
+            bundle["items"] = [bundle["items"][1]]
+            bundle["items"][0]["student_answer"] = "6.5"
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(
+                json.dumps(bundle, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading-prompt.md"
+            preparation_path = root / "grading-preparation.json"
+
+            prepared = self.run_prepare_grading(
+                data_dir,
+                bundle["submission_id"],
+                prompt_path,
+                preparation_path,
+            )
+
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            summary = json.loads(prepared.stdout)
+            self.assertFalse(summary["requires_agent"])
+            self.assertEqual(summary["deterministic_correct_count"], 1)
+            preparation = json.loads(preparation_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                preparation["deterministic_items"][0]["grading_source"],
+                "script_numeric_equivalence",
+            )
+
+    def test_prepare_grading_keeps_nonliteral_numeric_answers_for_agent_review(self):
+        cases = (
+            ("0.5", "50%"),
+            ("0.5千克", "1/2千克"),
+            ("x=0.5", "x=1/2"),
+        )
+        for expected_answer, student_answer in cases:
+            with self.subTest(
+                expected_answer=expected_answer,
+                student_answer=student_answer,
+            ), tempfile.TemporaryDirectory() as temp_dir:
+                root = Path(temp_dir)
+                data_dir = root / "data"
+                self.prepare_mistake_bank(data_dir)
+                self.prepare_practice_bank(data_dir)
+                practice_path = data_dir / "practice-questions" / "math.json"
+                practice = json.loads(practice_path.read_text(encoding="utf-8"))
+                practice[0]["expected_answer"] = expected_answer
+                practice_path.write_text(
+                    json.dumps(practice, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                bundle = self.correction_paper_bundle()
+                bundle["items"] = [bundle["items"][1]]
+                bundle["items"][0]["student_answer"] = student_answer
+                bundle_path = root / "submission.json"
+                bundle_path.write_text(
+                    json.dumps(bundle, ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                imported = self.run_import(data_dir, bundle_path)
+                self.assertEqual(imported.returncode, 0, imported.stderr)
+
+                prepared = self.run_prepare_grading(
+                    data_dir,
+                    bundle["submission_id"],
+                    root / "grading-prompt.md",
+                    root / "grading-preparation.json",
+                )
+
+                self.assertEqual(prepared.returncode, 0, prepared.stderr)
+                summary = json.loads(prepared.stdout)
+                self.assertTrue(summary["requires_agent"])
+                self.assertEqual(summary["deterministic_correct_count"], 0)
+                self.assertEqual(summary["unresolved_item_ids"], ["item-0002"])
+
+    def test_merge_grading_combines_script_correct_item_with_agent_unresolved_item(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            self.prepare_practice_bank(data_dir)
+            bundle = self.correction_paper_bundle()
+            bundle["items"][0]["student_answer"] = "1"
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle, ensure_ascii=False), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            prompt_path = root / "grading-prompt.md"
+            preparation_path = root / "grading-preparation.json"
+            prepared = self.run_prepare_grading(
+                data_dir,
+                bundle["submission_id"],
+                prompt_path,
+                preparation_path,
+            )
+            self.assertEqual(prepared.returncode, 0, prepared.stderr)
+            agent_result_path = root / "agent-grading.json"
+            agent_result_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "answer_grading_result.v1",
+                        "submission_id": bundle["submission_id"],
+                        "graded_at": "2026-07-26T12:01:00+08:00",
+                        "items": [
+                            {
+                                "submission_item_id": "item-0001",
+                                "is_correct": False,
+                                "grading_notes": "与标准答案不一致，已复核为错误。",
+                                "confidence": 0.99,
+                                "needs_review": False,
+                            }
+                        ],
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            merged_path = root / "merged-grading.json"
+
+            merged = self.run_merge_grading(
+                data_dir,
+                bundle["submission_id"],
+                preparation_path,
+                agent_result_path,
+                merged_path,
+            )
+
+            self.assertEqual(merged.returncode, 0, merged.stderr)
+            result = json.loads(merged_path.read_text(encoding="utf-8"))
+            self.assertEqual(
+                [item["submission_item_id"] for item in result["items"]],
+                ["item-0001", "item-0002"],
+            )
+            self.assertFalse(result["items"][0]["is_correct"])
+            self.assertTrue(result["items"][1]["is_correct"])
+            self.assertEqual(result["items"][1]["grading_source"], "script_exact_match")
 
     def test_apply_grading_updates_original_and_inline_practice_counters(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -616,14 +1063,81 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             grading_path.write_text(json.dumps(grading), encoding="utf-8")
 
             first = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+            duplicate_inbox = (
+                data_dir
+                / "answer-submissions"
+                / "inbox"
+                / f"{bundle['submission_id']}.json"
+            )
+            duplicate_inbox.write_text(json.dumps(bundle), encoding="utf-8")
             second = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
 
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual(second.returncode, 0, second.stderr)
             self.assertTrue(json.loads(second.stdout)["reused"])
+            self.assertFalse(duplicate_inbox.exists())
             bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
             self.assertEqual(bank[0]["correction"]["original_attempt_count"], 1)
             self.assertEqual(bank[0]["correction"]["similar_practice_count"], 1)
+
+    def test_apply_grading_recovers_after_side_effects_without_processed_marker(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            self.prepare_mistake_bank(data_dir)
+            bundle = self.valid_bundle()
+            bundle_path = root / "submission.json"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            imported = self.run_import(data_dir, bundle_path)
+            self.assertEqual(imported.returncode, 0, imported.stderr)
+            grading = {
+                "schema_version": "answer_grading_result.v1",
+                "submission_id": bundle["submission_id"],
+                "graded_at": "2026-06-30T21:20:00+08:00",
+                "items": [
+                    {
+                        "submission_item_id": item["submission_item_id"],
+                        "is_correct": True,
+                        "grading_notes": "正确。",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                    for item in bundle["items"]
+                ],
+            }
+            grading_path = root / "grading.json"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+            first = self.run_apply_grading(data_dir, bundle["submission_id"], grading_path)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            processed = (
+                data_dir
+                / "answer-submissions"
+                / "processed"
+                / f"{bundle['submission_id']}.json"
+            )
+            processed.unlink()
+            inbox = (
+                data_dir
+                / "answer-submissions"
+                / "inbox"
+                / f"{bundle['submission_id']}.json"
+            )
+            inbox.write_text(json.dumps(bundle), encoding="utf-8")
+
+            replayed = self.run_apply_grading(
+                data_dir,
+                bundle["submission_id"],
+                grading_path,
+            )
+
+            self.assertEqual(replayed.returncode, 0, replayed.stderr)
+            bank = json.loads(
+                (data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(bank[0]["correction"]["original_attempt_count"], 1)
+            self.assertEqual(bank[0]["correction"]["similar_practice_count"], 1)
+            self.assertTrue(processed.is_file())
+            self.assertFalse(inbox.exists())
 
     def test_agent_chat_inline_practice_uses_hidden_workflow_grading_context(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -819,6 +1333,202 @@ class AnswerSubmissionIntakeTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("blank answers must be omitted", result.stderr)
             self.assertFalse(output.exists())
+
+    def test_returned_scan_requires_visible_mark_review_for_unanswered_mark_dependent_item(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = root / "data"
+            bank = data_dir / "mistake-bank"
+            bank.mkdir(parents=True)
+            math_record = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+            math_record["text_marks"] = []
+            chinese_record = dict(math_record)
+            chinese_record.update(
+                {
+                    "wrong_question_id": "chinese-0003",
+                    "subject": "chinese",
+                    "question_number": "8",
+                    "context_text": "任城威王彰，字子文。少善射御，膂力过人。",
+                    "original_question": "解释下列加点字：少善射御",
+                    "formula_latex": [],
+                    "student_answer": "善长",
+                    "correct_answer": "擅长",
+                    "knowledge_tags": [
+                        {
+                            "tag": "文言实词",
+                            "subject": "chinese",
+                            "confidence": 0.9,
+                        }
+                    ],
+                    "text_marks": [
+                        {
+                            "field": "original_question",
+                            "text": "善",
+                            "occurrence": 1,
+                            "style": "dot",
+                        }
+                    ],
+                }
+            )
+            (bank / "math.json").write_text(
+                json.dumps([math_record]), encoding="utf-8"
+            )
+            (bank / "chinese.json").write_text(
+                json.dumps([chinese_record]), encoding="utf-8"
+            )
+            paper_dir = data_dir / "correction-papers"
+            paper_dir.mkdir()
+            (paper_dir / "index.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "correction_paper_id": "correction-paper-0008",
+                            "generated_at": "2026-07-26T22:10:10+08:00",
+                            "status": "generated",
+                            "source_wrong_question_ids": [
+                                "math-0001",
+                                "chinese-0003",
+                            ],
+                            "practice_question_ids": [],
+                            "output_pdf_ref": "correction-papers/files/correction-paper-0008.pdf",
+                            "contains_answers": False,
+                            "answer_attempts": [],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            returned = root / "returned.pdf"
+            returned.write_bytes(b"%PDF-1.4\n")
+            candidate = {
+                "schema_version": "returned_scan_answers.v1",
+                "correction_paper_id": "correction-paper-0008",
+                "items": [
+                    {
+                        "submission_item_id": "item-0001",
+                        "target_kind": "original_wrong_question",
+                        "subject": "math",
+                        "wrong_question_id": "math-0001",
+                        "student_answer": "2",
+                        "answered_at": "2026-07-30T07:30:00+08:00",
+                        "extraction_confidence": 0.99,
+                        "needs_review": False,
+                    }
+                ],
+                "unanswered_item_reviews": [],
+            }
+            candidate_path = root / "scan-candidate.json"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            output = root / "normalized.json"
+
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "normalize-scan",
+                    "--data-dir",
+                    str(data_dir),
+                    "--candidate",
+                    str(candidate_path),
+                    "--returned-file",
+                    str(returned),
+                    "--output",
+                    str(output),
+                    "--now",
+                    "2026-07-30T07:31:00+08:00",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(
+                "unanswered mark-dependent item chinese-0003 requires text_mark_checks",
+                result.stderr,
+            )
+
+            mark_check = {
+                "field": "original_question",
+                "text": "善",
+                "occurrence": 1,
+                "style": "dot",
+                "visibility": "missing",
+            }
+            candidate["unanswered_item_reviews"] = [
+                {
+                    "question_number": "8",
+                    "subject": "chinese",
+                    "wrong_question_id": "chinese-0003",
+                    "question_status": "answerable",
+                    "issue_types": [],
+                    "review_notes": "未显示加点，但仍判断可答。",
+                    "confidence": 0.98,
+                    "text_mark_checks": [mark_check],
+                }
+            ]
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            contradictory = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "normalize-scan",
+                    "--data-dir",
+                    str(data_dir),
+                    "--candidate",
+                    str(candidate_path),
+                    "--returned-file",
+                    str(returned),
+                    "--output",
+                    str(output),
+                    "--now",
+                    "2026-07-30T07:31:00+08:00",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(contradictory.returncode, 0)
+            self.assertIn(
+                "must be defective with issue_type missing_text_marks",
+                contradictory.stderr,
+            )
+
+            candidate["unanswered_item_reviews"][0].update(
+                {
+                    "question_status": "defective",
+                    "issue_types": ["missing_text_marks"],
+                }
+            )
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+            accepted = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUBMISSION_INTAKE),
+                    "normalize-scan",
+                    "--data-dir",
+                    str(data_dir),
+                    "--candidate",
+                    str(candidate_path),
+                    "--returned-file",
+                    str(returned),
+                    "--output",
+                    str(output),
+                    "--now",
+                    "2026-07-30T07:31:00+08:00",
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            self.assertTrue(output.exists())
 
     def test_routes_agent_classified_returned_correction_paper_away_from_recognition(self):
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -41,6 +41,15 @@ from validate_record import (
 from visual_asset_repair import print_review_state
 
 
+EXPLICIT_VISUAL_REFERENCE_RE = re.compile(
+    r"(?:如图|见图|下图|图中|示意图|坐标图|统计图|电路图|diagram|figure|chart|graph)",
+    re.IGNORECASE,
+)
+GEOMETRY_CONSTRUCTION_RE = re.compile(
+    r"(?:△|∠|⊥|∥|延长|连接|交于|垂足|中点|作[A-Z]|作直线|作垂线)"
+)
+
+
 def parse_bool(value: str) -> bool:
     lowered = value.lower()
     if lowered == "true":
@@ -145,6 +154,7 @@ def pending_printability_reviews(
                 "question_kind": record.get("question_kind", "text"),
                 "context_text": record.get("context_text", ""),
                 "original_question": record.get("original_question", ""),
+                "text_marks": record.get("text_marks") or [],
                 "correct_answer": record.get("correct_answer", ""),
                 "solution_outline": record.get("solution_outline", ""),
                 "student_facing_assets": record.get("student_facing_assets") or [],
@@ -175,6 +185,7 @@ def write_printability_review_prompt(
 重点检查：
 
 - 题干、选项、必要的阅读原文或实验条件是否缺失；
+- 题目提到“加点、画线、横线、波浪线”时，text_marks 是否逐一指出了学生实际需要看的字、词或句；
 - 正确答案和解题概要能否由当前学生可见信息推出；
 - 图中的点、线、角、方向、数值、单位和标签位置是否与题干一致；
 - 配图是否截断、污染、错配，或泄露学生答案/教师批改；
@@ -215,6 +226,21 @@ def load_candidate(path: Path) -> dict[str, Any]:
     raw = load_json(path)
     if not isinstance(raw, dict) or not isinstance(raw.get("practice_questions"), list):
         raise ValidationError("candidate must contain practice_questions list")
+    for index, practice in enumerate(raw["practice_questions"], start=1):
+        if not isinstance(practice, dict):
+            continue
+        question = str(practice.get("question") or "")
+        explicit_visual_reference = EXPLICIT_VISUAL_REFERENCE_RE.search(question)
+        construction_markers = GEOMETRY_CONSTRUCTION_RE.findall(question)
+        point_labels = set(re.findall(r"[A-Z]", question))
+        if explicit_visual_reference or (
+            len(construction_markers) >= 3 and len(point_labels) >= 4
+        ):
+            raise ValidationError(
+                "visual-dependent practice requires an asset, but generated practice "
+                f"assets are not supported; regenerate item {index} as a self-contained "
+                "text-only question"
+            )
     return raw
 
 
@@ -271,6 +297,24 @@ def practice_generation_record(record: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def practice_seed_records(
+    selected: list[dict[str, Any]],
+    minimum_seed_count: int = 3,
+) -> list[dict[str, Any]]:
+    repeated = [
+        record for record in selected if needs_repeat_correction(record)
+    ]
+    if len(repeated) >= minimum_seed_count:
+        return repeated
+    repeated_ids = {record["wrong_question_id"] for record in repeated}
+    supplemental = [
+        record
+        for record in selected
+        if record["wrong_question_id"] not in repeated_ids
+    ][: minimum_seed_count - len(repeated)]
+    return [*repeated, *supplemental]
+
+
 def write_practice_candidate_prompt(
     output: Path,
     selected: list[dict[str, Any]],
@@ -280,12 +324,15 @@ def write_practice_candidate_prompt(
         for record in selected
         if needs_repeat_correction(record)
     ]
-    generation_records = [practice_generation_record(record) for record in selected]
+    seed_records = practice_seed_records(selected)
+    generation_records = [
+        practice_generation_record(record) for record in seed_records
+    ]
     prompt = f"""# Peter Zhou Correction Practice Candidate
 
 请根据脚本选出的错题生成订正卷中的举一反三题。只返回结构化 JSON，不直接修改任何数据文件。
 
-选中错题：
+出题种子（脚本已保留所有必须补题的错题，并按低掌握度补足最多 3 个基础种子）：
 
 ```json
 {json.dumps(generation_records, ensure_ascii=False, indent=2)}
@@ -323,6 +370,8 @@ def write_practice_candidate_prompt(
 - 生成真正的举一反三题，不要改写或重复原题。
 - 每道题只能属于一个学科，且只能关联同学科错题。
 - 题目必须可独立作答，保留必要材料、条件、单位和选择题选项。
+- 当前举一反三题不支持附图。不要生成“如图/见图”题、依赖坐标图/统计图/电路图的题，
+  也不要生成需要学生凭空还原多个点线关系的复杂几何构造题；改成不依赖图片的同知识点题目。
 - 不要把答案或解题提示写入 `question`。
 - `expected_answer` 与 `solution_notes` 必须经过核算，讲解使用中文。
 - 上述必须再次订正的每个错题编号，都至少出现在一道新题的 `linked_wrong_question_ids` 中。
@@ -332,6 +381,9 @@ def write_practice_candidate_prompt(
         "prompt_path": str(output),
         "selected_wrong_question_ids": [
             record["wrong_question_id"] for record in selected
+        ],
+        "practice_seed_wrong_question_ids": [
+            record["wrong_question_id"] for record in seed_records
         ],
         "repeat_correction_wrong_question_ids": repeat_ids,
     }
@@ -478,10 +530,91 @@ def math_markup_text(text: Any) -> str:
     return escaped
 
 
+def text_mark_ranges(
+    text: str,
+    record: dict[str, Any],
+    field: str,
+) -> list[tuple[int, int, str]]:
+    ranges: list[tuple[int, int, str]] = []
+    for mark in record.get("text_marks") or []:
+        if not isinstance(mark, dict) or mark.get("field") != field:
+            continue
+        target = str(mark.get("text") or "")
+        occurrence = mark.get("occurrence")
+        if not target or not isinstance(occurrence, int) or occurrence < 1:
+            continue
+        start = -1
+        search_from = 0
+        for _ in range(occurrence):
+            start = text.find(target, search_from)
+            if start < 0:
+                break
+            search_from = start + len(target)
+        if start >= 0:
+            ranges.append((start, start + len(target), str(mark.get("style") or "")))
+    return sorted(ranges)
+
+
+def marked_pdf_text(text: Any, record: dict[str, Any], field: str) -> str:
+    source = str(text)
+    ranges = text_mark_ranges(source, record, field)
+    if not ranges:
+        return math_markup_text(source)
+    output: list[str] = []
+    cursor = 0
+    for start, end, style in ranges:
+        if start < cursor:
+            continue
+        output.append(math_markup_text(source[cursor:start]))
+        raw_marked = source[start:end]
+        if style == "dot":
+            marked = "".join(
+                char
+                if char.isspace()
+                else f'{math_markup_text(char)}<sub><font size="7">●</font></sub>'
+                for char in raw_marked
+            )
+        else:
+            marked = f"<u>{math_markup_text(raw_marked)}</u>"
+        output.append(marked)
+        cursor = end
+    output.append(math_markup_text(source[cursor:]))
+    return "".join(output)
+
+
+def marked_html_text(text: Any, record: dict[str, Any], field: str) -> str:
+    source = str(text)
+    ranges = text_mark_ranges(source, record, field)
+    if not ranges:
+        return html_math_text(source)
+    output: list[str] = []
+    cursor = 0
+    for start, end, style in ranges:
+        if start < cursor:
+            continue
+        output.append(html_math_text(source[cursor:start]))
+        marked = html_math_text(source[start:end])
+        output.append(f'<span class="text-mark text-mark-{style}">{marked}</span>')
+        cursor = end
+    output.append(html_math_text(source[cursor:]))
+    return "".join(output)
+
+
 def paragraph(text: Any, style: ParagraphStyle) -> Paragraph:
     ensure_reportlab()
     escaped = math_markup_text(text).replace("\n", "<br/>")
     return Paragraph(escaped, style)
+
+
+def marked_paragraph(
+    text: Any,
+    record: dict[str, Any],
+    field: str,
+    style: ParagraphStyle,
+) -> Paragraph:
+    ensure_reportlab()
+    markup = marked_pdf_text(text, record, field).replace("\n", "<br/>")
+    return Paragraph(markup, style)
 
 
 OPTION_MARKER = re.compile(r"(?:^|\s)([A-H])([\.\)．、])\s*")
@@ -670,10 +803,20 @@ def build_original_item(
     )
     body: list[Any] = []
     if context_text:
-        body.append(paragraph(f"{index}. {context_text}", styles["body"]))
-        body.append(paragraph(question_text, styles["body"]))
+        body.append(
+            Paragraph(
+                f"{index}. {marked_pdf_text(context_text, record, 'context_text').replace(chr(10), '<br/>')}",
+                styles["body"],
+            )
+        )
+        body.append(marked_paragraph(question_text, record, "original_question", styles["body"]))
     else:
-        body.append(paragraph(f"{index}. {question_text}", styles["body"]))
+        body.append(
+            Paragraph(
+                f"{index}. {marked_pdf_text(question_text, record, 'original_question').replace(chr(10), '<br/>')}",
+                styles["body"],
+            )
+        )
     body.extend(student_facing_asset_flowables(record, styles, data_dir))
     body.extend([Spacer(1, 2 * mm), *answer_lines(answer_space_kind(record, question_text))])
     return body
@@ -815,11 +958,11 @@ def render_original_html_item(
     question_text = student_question_text(record.get("original_question") or "Original question text is unavailable.")
     if context_text:
         body = (
-            f'<p class="question-context">{index}. {html_math_text(context_text)}</p>'
-            f'<p class="question-stem">{html_math_text(question_text)}</p>'
+            f'<p class="question-context">{index}. {marked_html_text(context_text, record, "context_text")}</p>'
+            f'<p class="question-stem">{marked_html_text(question_text, record, "original_question")}</p>'
         )
     else:
-        body = f'<p class="question-stem">{index}. {html_math_text(question_text)}</p>'
+        body = f'<p class="question-stem">{index}. {marked_html_text(question_text, record, "original_question")}</p>'
     markup = (
         '<article class="question-card" data-target-kind="original_wrong_question">'
         '<div class="question-badge">原题重做</div>'
@@ -950,6 +1093,23 @@ def electronic_correction_html(
       margin: 0 0 10px;
       font-size: 1.05rem;
       line-height: 1.7;
+    }}
+    .text-mark-dot {{
+      text-emphasis: filled dot;
+      text-emphasis-position: under;
+      -webkit-text-emphasis: filled dot;
+      -webkit-text-emphasis-position: under;
+    }}
+    .text-mark-underline {{
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 0.18em;
+    }}
+    .text-mark-wavy_underline {{
+      text-decoration-line: underline;
+      text-decoration-style: wavy;
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 0.18em;
     }}
     .student-assets {{
       display: grid;
@@ -1199,6 +1359,17 @@ def generate_correction_paper(
     max_wrong: int,
 ) -> dict[str, Any]:
     selected = selected_wrong_questions(data_dir, max_wrong)
+    missing_answer_ids = [
+        record["wrong_question_id"]
+        for record in selected
+        if not isinstance(record.get("correct_answer"), str)
+        or not record["correct_answer"].strip()
+    ]
+    if missing_answer_ids:
+        raise ValidationError(
+            "correction-paper originals require an archived canonical correct_answer: "
+            + ", ".join(missing_answer_ids)
+        )
     pending_reviews = pending_printability_reviews(data_dir, selected)
     if pending_reviews:
         pending_ids = ", ".join(item["wrong_question_id"] for item in pending_reviews)

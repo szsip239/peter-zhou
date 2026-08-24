@@ -435,11 +435,24 @@ class ExplanationWorkflowTests(unittest.TestCase):
             prompt = prompt_path.read_text(encoding="utf-8")
             self.assertIn("math-0001", prompt)
             self.assertIn("crop_image_path", prompt)
-            self.assertIn("question_restatement", prompt)
+            self.assertIn('"evidence_schema": "explanation_evidence.v1"', prompt)
+            self.assertIn('"student_answer": "3"', prompt)
+            self.assertIn('"correct_answer": "2"', prompt)
+            self.assertIn('"simple_mistake_analysis": "Arithmetic slip."', prompt)
+            self.assertNotIn("RawMistakeRecord:", prompt)
+            self.assertNotIn('"paper_name"', prompt)
+            self.assertNotIn('"source_file_name"', prompt)
+            self.assertNotIn('"correction"', prompt)
+            self.assertNotIn('"original_attempts"', prompt)
+            self.assertIn('"schema_version": "explanation_draft.v2"', prompt)
+            self.assertIn("visual_evidence", prompt)
+            self.assertIn("root_cause", prompt)
+            self.assertIn("solution_summary", prompt)
+            self.assertIn("trap_analysis", prompt)
             self.assertIn("teaching_sequence", prompt)
             self.assertIn("interactive_checks", prompt)
             self.assertIn("dynamic_visual_plan", prompt)
-            self.assertIn("teaching_illustrations", prompt)
+            self.assertIn("xiaohei_comic", prompt)
             self.assertIn("core_concept_analysis", prompt)
             self.assertIn("first_principle", prompt)
             self.assertIn("invariant_across_variants", prompt)
@@ -461,6 +474,8 @@ class ExplanationWorkflowTests(unittest.TestCase):
             self.assertIn("Do not put the default Xiaohei comic here", prompt)
             self.assertIn("video_recommendations", prompt)
             self.assertIn("Video recommendations are not part of the default output", prompt)
+            self.assertNotIn("- systematic_explanation", prompt)
+            self.assertNotIn("sections object containing exactly", prompt)
 
             candidate_path = root / "candidate-explanation.json"
             self.write_candidate(candidate_path)
@@ -500,6 +515,75 @@ class ExplanationWorkflowTests(unittest.TestCase):
                 [task["task_kind"] for task in artifacts[0]["optional_generation_tasks"]],
                 ["dynamic_visual"],
             )
+
+    def test_cache_maps_compact_v2_draft_to_existing_explanation_artifact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistake_bank(root)
+            candidate_path = root / "compact-v2.json"
+            candidate = {
+                "schema_version": "explanation_draft.v2",
+                "summary": "本题不是小数相加，而是理解两个数量合并。",
+                "visual_evidence": {
+                    "crop_reading": "截图中学生把 1+1 写成了 3。",
+                    "record_consistency": "consistent",
+                    "comparison": "截图与入库答案一致，错误发生在数量合并。",
+                },
+                "core_concept_analysis": CORE_CONCEPT_ANALYSIS,
+                "student_reasoning_reconstruction": STUDENT_REASONING_RECONSTRUCTION,
+                "root_cause": "学生没有把两个单位逐个对应起来。",
+                "solution_summary": "把一个单位和另一个单位合并，得到两个单位，所以答案是 2。",
+                "trap_analysis": {
+                    "wrong_vs_right": "错法凭印象写小数字；正法检查每个单位的来源。",
+                    "method": "先画出或数出两个单位，再写结果。",
+                    "common_trap": "题目简单时最容易跳过数量核对。",
+                },
+                "teaching_sequence": TEACHING_SEQUENCE,
+                "interactive_checks": INTERACTIVE_CHECKS,
+                "transfer_practice_questions": TRANSFER_PRACTICE_QUESTIONS,
+                "dynamic_visual_plan": DYNAMIC_VISUAL_PLAN,
+                "xiaohei_comic": {
+                    "structure_type": "multi-panel-mistake-comic",
+                    "core_idea": "小黑先凭感觉写 3，再回到两个单位逐个计数。",
+                    "prompt": "画一张 16:9 多分镜小黑漫画，文字与图一起生成。",
+                    "alt_text": "小黑从猜答案回到逐个计数。",
+                },
+                "model": {
+                    "provider": "native-agent",
+                    "model": "agent-vision",
+                    "fallback_used": False,
+                },
+            }
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+            cache_result = self.run_cache_artifact(data_dir, candidate_path)
+
+            self.assertEqual(cache_result.returncode, 0, cache_result.stderr)
+            artifact = json.loads(
+                (data_dir / "explanations" / "math.json").read_text(encoding="utf-8")
+            )[0]
+            self.assertEqual(
+                artifact["sections"]["question_restatement"],
+                "1 + 1 = ?",
+            )
+            self.assertEqual(
+                artifact["sections"]["root_cause"],
+                candidate["root_cause"],
+            )
+            self.assertEqual(
+                artifact["sections"]["step_by_step_solution"],
+                candidate["solution_summary"],
+            )
+            self.assertEqual(
+                artifact["sections"]["visual_explanation"],
+                candidate["visual_evidence"]["comparison"],
+            )
+            self.assertEqual(
+                artifact["teaching_illustrations"][0]["purpose"],
+                "root_cause_portrait",
+            )
+            self.assertEqual(artifact["optional_generation_tasks"], [])
+            self.assertEqual(artifact["video_recommendations"], [])
 
     def test_cache_reuses_archived_explanation_unless_regenerate_is_explicit(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -547,6 +631,12 @@ class ExplanationWorkflowTests(unittest.TestCase):
             self.assertTrue(page_path.exists())
             html = page_path.read_text(encoding="utf-8")
             self.assertNotIn("{{", html)
+            self.assertIn('data-view-model="explanation_student_view.v1"', html)
+            self.assertIn("Peter Zhou 错题拆解 · 数学", html)
+            self.assertIn("这道题真正考：加法的计数含义", html)
+            self.assertNotIn("Peter Zhou Explanation", html)
+            self.assertNotIn("subject=math", html)
+            self.assertNotIn("wrong_question_id=math-0001", html)
             self.assertIn("interactive-check", html)
             self.assertIn("teaching-illustrations", html)
             self.assertIn("pixel-world", html)
@@ -561,17 +651,26 @@ class ExplanationWorkflowTests(unittest.TestCase):
             self.assertIn('id="stage-practice"', html)
             self.assertIn("lesson-stage", html)
             self.assertIn("source-strip", html)
+            self.assertIn("clean-question-card", html)
+            self.assertIn("1 + 1 = ?", html)
+            self.assertIn("你的答案", html)
+            self.assertIn("zoomable-image", html)
             self.assertIn("diagnosis-grid", html)
             self.assertIn("concept-panel", html)
             self.assertIn("core-principle", html)
             self.assertIn("root-cause-flashcard", html)
             self.assertIn("xiaohei-comic", html)
-            self.assertIn("漫画内含错因", html)
             self.assertIn("teaching-illustration-image", html)
             self.assertNotIn("xiaohei-caption", html)
             self.assertIn("solution-stack", html)
-            self.assertIn("dynamic-demo-card", html)
-            self.assertIn("subject-concept-card", html)
+            self.assertIn("correct-answer-card", html)
+            self.assertIn("标准答案", html)
+            self.assertIn("正确方法", html)
+            self.assertNotIn("dynamic-demo-card", html)
+            self.assertNotIn("subject-concept-card", html)
+            self.assertNotIn("动态图示计划", html)
+            self.assertNotIn("这道题暂不需要动态图示", html)
+            self.assertNotIn("学科图示：核心考察点", html)
             self.assertIn("guard-practice-grid", html)
             self.assertIn("trap-flashcard", html)
             self.assertIn("practice-flashcard", html)
@@ -587,15 +686,19 @@ class ExplanationWorkflowTests(unittest.TestCase):
             self.assertNotIn("solution_notes", html)
             self.assertNotIn("合上解析后，用一句话说明为什么 1 + 1 不是 3", html)
             self.assertIn("让我猜猜你为什么错", html)
-            self.assertIn("核心考察点", html)
-            self.assertIn("第一性原理", html)
-            self.assertIn("透过变体看本质", html)
-            self.assertIn("出题人想考", html)
+            self.assertIn("核心考点", html)
+            self.assertIn("底层规律", html)
+            self.assertIn("出题人想看什么", html)
+            self.assertNotIn("透过变体看本质", html)
+            self.assertNotIn("core_concept_analysis", html)
+            self.assertNotIn("dynamic_visual_plan", html)
+            self.assertNotIn("teaching_sequence</span>", html)
+            self.assertNotIn("wrong-question-crop</span>", html)
             self.assertIn("MathJax", html)
             self.assertIn("第三个单位从哪里来", html)
             self.assertIn("width: min(1560px", html)
             self.assertIn("grid-template-columns: repeat(4, minmax(0, 1fr))", html)
-            self.assertIn("The student made a one-digit addition mistake.", html)
+            self.assertNotIn("The student made a one-digit addition mistake.", html)
             self.assertIn("wrong-question-crop", html)
             self.assertIn("<img", html)
             self.assertIn("2026620-152551__math-0001.png", html)
@@ -612,6 +715,30 @@ class ExplanationWorkflowTests(unittest.TestCase):
                     }
                 ],
             )
+
+    def test_render_page_never_invents_ungradeable_practice_for_legacy_artifact(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistake_bank(root)
+            candidate_path = root / "candidate-explanation.json"
+            self.write_candidate(candidate_path)
+            candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+            candidate["transfer_practice_questions"] = None
+            candidate_path.write_text(
+                json.dumps(candidate, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            cache_result = self.run_cache_artifact(data_dir, candidate_path)
+            self.assertEqual(cache_result.returncode, 0, cache_result.stderr)
+
+            render_result = self.run_render_page(data_dir)
+
+            self.assertEqual(render_result.returncode, 0, render_result.stderr)
+            page_path = Path(json.loads(render_result.stdout)["page_path"])
+            html = page_path.read_text(encoding="utf-8")
+            self.assertIn('data-practice-key="check-0001"', html)
+            self.assertNotIn('data-practice-key="generated-', html)
+            self.assertNotIn("用本题方法重做一道同类题", html)
 
     def test_attach_xiaohei_image_replaces_prior_teaching_illustration_asset(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -689,7 +816,7 @@ class ExplanationWorkflowTests(unittest.TestCase):
             page_path = Path(json.loads(render_result.stdout)["page_path"])
             html = page_path.read_text(encoding="utf-8")
             self.assertIn("generated-assets", html)
-            self.assertIn("素材索引", html)
+            self.assertNotIn("素材索引", html)
             self.assertIn("dynamic.html", html)
             self.assertIn("<iframe", html)
             self.assertIn('scrolling="no"', html)
