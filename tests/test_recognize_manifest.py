@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 import json
 import os
@@ -164,6 +166,8 @@ class RecognizeManifestTests(unittest.TestCase):
             self.assertIn("The correction paper will not print crop screenshots", prompt)
             self.assertIn("question_kind must be", prompt)
             self.assertIn("formula_latex must be an array", prompt)
+            self.assertIn("text_marks must be an array", prompt)
+            self.assertIn("加点、着重号、下划线、横线或波浪线", prompt)
             self.assertIn("student_facing_assets[].asset_regions", prompt)
             self.assertIn("prefer safe true-image crops", prompt)
             self.assertIn("controlled diagram_spec/SVG redraw", prompt)
@@ -200,6 +204,7 @@ class RecognizeManifestTests(unittest.TestCase):
         self.assertIn("knowledge_tags", wrong_schema["required"])
         self.assertIn("question_kind", wrong_schema["required"])
         self.assertIn("context_text", wrong_schema["required"])
+        self.assertIn("text_marks", wrong_schema["required"])
         self.assertIn("formula_latex", wrong_schema["required"])
         self.assertIn("student_facing_assets", wrong_schema["required"])
         self.assertEqual(
@@ -212,6 +217,15 @@ class RecognizeManifestTests(unittest.TestCase):
         self.assertEqual(wrong_schema["properties"]["question_kind"]["enum"], ["text", "visual"])
         self.assertIn("asset_regions", assets_schema["properties"])
         self.assertIn("latex", assets_schema["properties"])
+        marks_schema = wrong_schema["properties"]["text_marks"]["items"]
+        self.assertEqual(
+            marks_schema["properties"]["field"]["enum"],
+            ["context_text", "original_question"],
+        )
+        self.assertEqual(
+            marks_schema["properties"]["style"]["enum"],
+            ["dot", "underline", "wavy_underline"],
+        )
 
     def test_fallback_sends_whole_paper_then_page_images_for_crop_accuracy(self):
         import importlib.util

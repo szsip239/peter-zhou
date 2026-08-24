@@ -17,7 +17,7 @@ from workflow_metrics import validate_workflow_metrics
 
 WORKFLOW_RUN_SCHEMA = "workflow_run.v1"
 WORKFLOW_RESULT_SCHEMA = "workflow_result.v1"
-WORKFLOW_PROMPT_VERSION = "2026-07-16.1"
+WORKFLOW_PROMPT_VERSION = "2026-07-29.1"
 WORKFLOW_STATUSES = {
     "prepared",
     "running",
@@ -204,5 +204,6 @@ def result_envelope(run: dict[str, Any], *, reused: bool = False) -> dict[str, A
         "warnings": run["warnings"],
         "error": run.get("error"),
         "result_summary": run.get("result_summary"),
+        "learning_access": run.get("learning_access"),
         "reused": reused,
     }

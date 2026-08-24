@@ -1,5 +1,7 @@
 from pathlib import Path
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -42,6 +44,7 @@ class SourceQueueTests(unittest.TestCase):
         source_dir: Path,
         data_dir: Path,
         *extra_args: str,
+        env=None,
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
@@ -59,6 +62,7 @@ class SourceQueueTests(unittest.TestCase):
             capture_output=True,
             text=True,
             check=False,
+            env=env,
         )
 
     def test_prepare_scans_only_top_level_supported_files(self):
@@ -175,6 +179,27 @@ class SourceQueueTests(unittest.TestCase):
 
             for manifest in summary["manifests"]:
                 self.assertTrue(Path(manifest["manifest_path"]).exists())
+
+    def test_prepare_uses_explicit_pdf_renderer_when_homebrew_is_not_on_path(self):
+        renderer = shutil.which("pdftoppm")
+        if not renderer:
+            self.skipTest("pdftoppm is required for the source queue integration test")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source_dir = root / "source"
+            data_dir = root / "data"
+            source_dir.mkdir()
+            write_minimal_pdf(source_dir / "paper.pdf")
+            env = dict(os.environ)
+            env["PATH"] = "/usr/bin:/bin"
+            env["PETER_ZHOU_PDFTOPPM"] = renderer
+
+            result = self.run_prepare(source_dir, data_dir, env=env)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            manifest = json.loads(result.stdout)["manifests"][0]
+            self.assertTrue(Path(manifest["pages"][0]["image_path"]).is_file())
 
     def test_pdf_manifest_reports_render_duration_and_cache_reuse(self):
         with tempfile.TemporaryDirectory() as temp_dir:

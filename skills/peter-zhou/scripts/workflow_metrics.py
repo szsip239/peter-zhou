@@ -15,12 +15,13 @@ WORKFLOW_METRICS_SCHEMA = "workflow_metrics.v1"
 WORKFLOW_METRICS_REPORT_SCHEMA = "workflow_metrics_report.v1"
 IMAGE_SUFFIXES = {".jpeg", ".jpg", ".png", ".webp"}
 NATIVE_VISION_STEPS = {
+    "generate_explanation",
     "native_vision",
     "printability_review",
     "returned_scan_extraction",
     "source_route_review",
 }
-IMAGE_GENERATION_STEPS = {"xiaohei_image"}
+IMAGE_GENERATION_STEPS = {"generate_xiaohei", "xiaohei_image"}
 SCRIPT_OPERATIONS = {"start", "resume"}
 TASK_TYPES = {"text", "native_vision", "image_generation"}
 CACHE_NAMES = {
@@ -133,6 +134,7 @@ def validate_workflow_metrics(metrics: Any) -> dict[str, Any]:
                 "prompt_bytes",
                 "image_count",
                 "image_bytes",
+                "output_bytes",
             },
             required={
                 "step",
@@ -153,6 +155,12 @@ def validate_workflow_metrics(metrics: Any) -> dict[str, Any]:
         _require_nonnegative_int(event["prompt_bytes"], "agent prompt_bytes")
         _require_nonnegative_int(event["image_count"], "agent image_count")
         _require_nonnegative_int(event["image_bytes"], "agent image_bytes")
+        if "output_bytes" in event:
+            _require_nonnegative_int(
+                event["output_bytes"],
+                "agent output_bytes",
+                nullable=True,
+            )
     for event in metrics["user_waits"]:
         event = _validate_event_keys(
             event,
@@ -219,7 +227,7 @@ def record_boundary_issued(run: dict[str, Any], now: str) -> None:
         return
     metrics = ensure_workflow_metrics(run)
     step = str(run.get("current_step") or "unknown")
-    if action.get("kind") == "agent_task":
+    if action.get("kind") in {"agent_task", "agent_image_task"}:
         if (
             metrics["agent_tasks"]
             and metrics["agent_tasks"][-1]["step"] == step
@@ -242,6 +250,7 @@ def record_boundary_issued(run: dict[str, Any], now: str) -> None:
                 "prompt_bytes": prompt_bytes,
                 "image_count": len(image_paths),
                 "image_bytes": sum(_file_size(value) for value in image_paths),
+                "output_bytes": None,
             }
         )
         return
@@ -264,7 +273,11 @@ def record_boundary_issued(run: dict[str, Any], now: str) -> None:
     )
 
 
-def record_agent_task_resumed(run: dict[str, Any], now: str) -> None:
+def record_agent_task_resumed(
+    run: dict[str, Any],
+    now: str,
+    output_path: Path | None = None,
+) -> None:
     metrics = ensure_workflow_metrics(run)
     if not metrics["agent_tasks"]:
         return
@@ -275,6 +288,7 @@ def record_agent_task_resumed(run: dict[str, Any], now: str) -> None:
     resumed_at = datetime.fromisoformat(now)
     event["resumed_at"] = now
     event["wait_ms"] = max(0, int((resumed_at - issued_at).total_seconds() * 1000))
+    event["output_bytes"] = _file_size(str(output_path)) if output_path is not None else 0
 
 
 def record_inline_agent_task(
@@ -296,6 +310,7 @@ def record_inline_agent_task(
             "prompt_bytes": _file_size(prompt_path),
             "image_count": 0,
             "image_bytes": 0,
+            "output_bytes": 0,
         }
     )
 
@@ -365,6 +380,7 @@ def _empty_step_summary() -> dict[str, Any]:
         "prompt_bytes": 0,
         "image_count": 0,
         "image_bytes": 0,
+        "agent_output_bytes": 0,
         "user_wait_count": 0,
     }
 
@@ -389,6 +405,7 @@ def aggregate_workflow_metrics(runs: list[dict[str, Any]]) -> dict[str, Any]:
                 "prompt_bytes": 0,
                 "image_count": 0,
                 "image_bytes": 0,
+                "agent_output_bytes": 0,
                 "user_wait_count": 0,
                 "fallback_count": 0,
                 "external_call_count": 0,
@@ -416,6 +433,9 @@ def aggregate_workflow_metrics(runs: list[dict[str, Any]]) -> dict[str, Any]:
         )
         summary["image_bytes"] += sum(
             event["image_bytes"] for event in metrics["agent_tasks"]
+        )
+        summary["agent_output_bytes"] += sum(
+            event.get("output_bytes") or 0 for event in metrics["agent_tasks"]
         )
         summary["user_wait_count"] += len(metrics["user_waits"])
         summary["fallback_count"] += sum(
@@ -454,6 +474,7 @@ def aggregate_workflow_metrics(runs: list[dict[str, Any]]) -> dict[str, Any]:
             step["prompt_bytes"] += event["prompt_bytes"]
             step["image_count"] += event["image_count"]
             step["image_bytes"] += event["image_bytes"]
+            step["agent_output_bytes"] += event.get("output_bytes") or 0
         for event in metrics["user_waits"]:
             step = summary["steps"].setdefault(event["step"], _empty_step_summary())
             step["user_wait_count"] += 1

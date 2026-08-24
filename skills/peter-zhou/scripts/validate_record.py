@@ -89,6 +89,8 @@ STUDENT_FACING_ASSET_TYPES = {
 }
 QUESTION_KINDS = {"text", "visual"}
 CROP_POLICIES = {"auto_expand", "exact_bbox"}
+TEXT_MARK_FIELDS = {"context_text", "original_question"}
+TEXT_MARK_STYLES = {"dot", "underline", "wavy_underline"}
 ANSWER_SUBMISSION_SCHEMA_VERSION = "answer_submission_bundle.v1"
 ANSWER_SUBMISSION_SOURCES = {
     "agent_chat_review",
@@ -308,6 +310,53 @@ def validate_paper_metadata(record: dict[str, Any]) -> str:
     return subject
 
 
+def validate_text_marks(raw: Any, record: dict[str, Any]) -> None:
+    if raw is None:
+        return
+    if not isinstance(raw, list):
+        raise ValidationError("text_marks must be a list")
+    occupied: dict[str, list[tuple[int, int]]] = {field: [] for field in TEXT_MARK_FIELDS}
+    for index, mark in enumerate(raw):
+        field_name = f"text_marks[{index}]"
+        if not isinstance(mark, dict):
+            raise ValidationError(f"{field_name} must be an object")
+        if set(mark) != {"field", "text", "occurrence", "style"}:
+            raise ValidationError(
+                f"{field_name} must contain exactly field, text, occurrence, style"
+            )
+        field = mark.get("field")
+        if field not in TEXT_MARK_FIELDS:
+            raise ValidationError(
+                f"{field_name}.field must be context_text or original_question"
+            )
+        text = mark.get("text")
+        if not isinstance(text, str) or not text:
+            raise ValidationError(f"{field_name}.text must be a non-empty string")
+        occurrence = mark.get("occurrence")
+        if not isinstance(occurrence, int) or isinstance(occurrence, bool) or occurrence < 1:
+            raise ValidationError(f"{field_name}.occurrence must be a positive integer")
+        if mark.get("style") not in TEXT_MARK_STYLES:
+            raise ValidationError(
+                f"{field_name}.style must be dot, underline, or wavy_underline"
+            )
+        source = record.get(field)
+        if not isinstance(source, str):
+            raise ValidationError(f"{field_name}.field references a missing string")
+        start = -1
+        search_from = 0
+        for _ in range(occurrence):
+            start = source.find(text, search_from)
+            if start < 0:
+                raise ValidationError(
+                    f"{field_name} does not match occurrence {occurrence} in {field}"
+                )
+            search_from = start + len(text)
+        end = start + len(text)
+        if any(start < prior_end and prior_start < end for prior_start, prior_end in occupied[field]):
+            raise ValidationError(f"{field_name} overlaps another text mark")
+        occupied[field].append((start, end))
+
+
 def validate_raw_mistake(raw: Any) -> None:
     record = require_object(raw)
     subject = validate_paper_metadata(record)
@@ -321,6 +370,7 @@ def validate_raw_mistake(raw: Any) -> None:
     crop_image_ref = require_string(record, "crop_image_ref")
     require_optional_string(record, "context_text", allow_empty=True)
     require_string(record, "original_question", allow_empty=True)
+    validate_text_marks(record.get("text_marks"), record)
     validate_formula_latex(record.get("formula_latex"))
     validate_student_facing_assets(
         record.get("student_facing_assets"),
@@ -456,6 +506,7 @@ def validate_recognized_wrong_question(raw: Any, subject: str) -> None:
     validate_crop_regions(raw.get("crop_regions"))
     require_optional_string(raw, "context_text", allow_empty=True)
     require_string(raw, "original_question", allow_empty=True)
+    validate_text_marks(raw.get("text_marks"), raw)
     validate_formula_latex(raw.get("formula_latex"))
     validate_student_facing_assets(raw.get("student_facing_assets"), allow_asset_regions=True)
     require_string(raw, "student_answer", allow_empty=True)
@@ -866,7 +917,7 @@ def validate_practice_question(raw: Any) -> None:
     validate_practice_question_id(require_string(record, "practice_question_id"), subject)
     validate_linked_wrong_questions(record.get("linked_wrong_question_ids"), subject)
     require_string(record, "question")
-    require_string(record, "expected_answer", allow_empty=True)
+    require_string(record, "expected_answer")
     require_string(record, "solution_notes", allow_empty=True)
     require_string(record, "difficulty_tier")
     validate_knowledge_tags(record.get("knowledge_tags"), subject)

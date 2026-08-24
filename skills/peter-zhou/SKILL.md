@@ -17,6 +17,7 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 - `knowledge-learning/` — create reusable first-principles HTML learning pages for weak knowledge tags.
 - `overview/` — compute progress, mastery, weak-tag, and recent-activity reports.
 - `tv-display/` — project a validated Dashboard, ExplanationPage, or KnowledgeModule through Home Hub; use the old native/browser path only for explicit rollback.
+- `home-control/` — evaluate an explicitly enabled daily learning-access pass; live router and DLNA-notice writes remain gated by the adapter's own validation state.
 - `references/issue-reporting.md` — report confirmed product defects or feature requests from an installed user host to the project Issue tracker.
 
 ## Rules
@@ -45,6 +46,9 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 ## Chat Dashboard
 
 - Dashboard statistics are computed live from canonical JSON. Never cache or hand-maintain a second dashboard store.
+- Dashboard reports `total_mastery_score` beside `mastered_wrong_count`. The total is
+  the live sum of each current wrong-question record's script-owned `mastery_score`;
+  the Dashboard does not persist or independently edit it.
 - “待入库” counts `SourceDocument.status=new` from the latest prepared source queue; “待审核” counts `status=processed`. `failed` sources are shown separately as待重试.
 - Route “检查待入库试卷” to `recognition/` and run `scripts/runtime_config.py refresh --json`. Route “处理待入库试卷” through one `paper_recognition_batch` with all returned manifest paths; follow its single current action until it returns the aggregate review/failure summary.
 - Keep the generated emoji and compact Markdown structure. Add a short personalized sentence only when it materially helps.
@@ -53,6 +57,20 @@ Peter Zhou is the navigator skill for a single-student wrong-question learning l
 - When the user asks for the Minecraft/知识世界 Dashboard, run `scripts/chat_dashboard.py --data-dir <data-dir> --top-n 5 --minecraft-html <data-dir>/dashboard/minecraft/index.html` and provide the generated local HTML link. It is an optional read-only projection of the same live Dashboard object, not a second progress store or a replacement for the Agent-chat controls. Its buttons may copy Agent instructions, but must not claim to execute recognition, grading, or writes from the browser.
 - Discover deep-learning courseware from `data/knowledge-modules/*/topic-*/courseware-metadata.json`, not `knowledge-pages/index.json`. Show only metadata with `status="rendered_and_validated"` whose `html_ref` resolves to an existing file inside `data/`. Do not hand-maintain a courseware index.
 - If `data/` is empty, show the onboarding dashboard and offer new-paper recognition plus the first-use profile interview.
+
+## Learning Access Routing
+
+- After successful grading persistence, home control may perform an unlock-only check:
+  reaching the configured daily gain may remove blocking, but a below-threshold result
+  must not automatically restore blocking in the MVP.
+- Route a user message containing the explicit access intent words `网络` or `阻断`
+  to `home-control/`. This is the MVP's only full reconciliation trigger and may
+  restore blocking according to the fixed policy; it does not let the user choose
+  lock/unlock state or a router rule.
+- Rendering or refreshing the Dashboard is read-only and must not trigger iKuai.
+- In the MVP, do not run an automatic midnight, startup, wake, or Dashboard
+  reconciliation. A stale unlocked state is corrected only after the explicit
+  `网络`/`阻断` route is invoked.
 
 ## First Install
 

@@ -205,7 +205,12 @@ def audit(data_dir: Path) -> dict[str, Any]:
                     for attempt in record.get("original_attempts", [])
                 )
             else:
+                practice = None
+                if item.get("target_kind") == "stored_practice_question":
+                    practice = practice_records_by_id.get(item.get("practice_question_id"))
                 linked = item.get("linked_wrong_question_ids", [])
+                if not linked and practice:
+                    linked = practice.get("linked_wrong_question_ids", [])
                 linked_mastery_applied = bool(linked) and all(
                     evidence_ref
                     in records_by_id.get(wrong_id, {})
@@ -214,7 +219,6 @@ def audit(data_dir: Path) -> dict[str, Any]:
                     for wrong_id in linked
                 )
                 if item.get("target_kind") == "stored_practice_question":
-                    practice = practice_records_by_id.get(item.get("practice_question_id"))
                     practice_attempt_applied = bool(practice) and any(
                         attempt.get("evidence_ref") == evidence_ref
                         for attempt in practice.get("answer_attempts", [])

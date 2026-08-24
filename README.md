@@ -10,6 +10,8 @@
 
 不是 OCR，不需要常驻服务。Agent 负责理解与教学，Python 脚本负责数据、状态、裁图、PDF、计分和校验。
 
+第一次使用请看：[Peter Zhou 小白使用说明（一页版）](docs/QUICKSTART_ZH.md)。
+
 > 看见错因，讲透原理，练到会为止。每解决一道错题，就修好一块知识世界。
 
 ## 核心能力
@@ -131,10 +133,11 @@ python3 skills/peter-zhou/scripts/runtime_config.py init-ssh \
   --ssh-target <user@host> \
   --remote-dir '<windows-paper-directory>' \
   --cache-dir "$HOME/.peter-zhou/source-cache" \
+  --identity-file "$HOME/.ssh/id_ed25519" \
   --json
 ```
 
-该配置只保存连接目标和目录，不保存密码、私钥或 API Key；认证由标准 SSH 配置或运行时环境负责。普通单机用户不需要此模式。
+`--identity-file` 可省略；省略时使用标准 SSH 配置或运行时 `SSHPASS`。配置只保存连接目标、目录和可选私钥路径，不保存密码、私钥内容或 API Key。普通单机用户不需要此模式。
 
 ### 4. 验证安装
 
@@ -192,7 +195,7 @@ python3 skills/peter-zhou/scripts/chat_dashboard.py \
   --minecraft-html "$HOME/.peter-zhou/data/dashboard/minecraft/index.html"
 ```
 
-浏览器页面不会直接修改数据。页面按钮复制自然语言指令，实际识别、出题、批改和持久化仍回到 Agent 与脚本完成。Dashboard JSON 中的每个动作同时提供稳定 `action_id` 和受控 `execution` 数据；Agent 优先使用其中的 `argv` 或子 Skill 路由，不再重新拼装命令。
+浏览器页面不会直接修改数据。Dashboard 将已掌握错题数与掌握总分并列展示；掌握总分由错题库现有订正计数实时汇总，不另建学习数据库。页面按钮复制自然语言指令，实际识别、出题、批改和持久化仍回到 Agent 与脚本完成。Dashboard JSON 中的每个动作同时提供稳定 `action_id` 和受控 `execution` 数据；Agent 优先使用其中的 `argv` 或子 Skill 路由，不再重新拼装命令。
 
 Agent 集成使用同一命令的 `--json` 输出：发送其中的 `markdown` 给用户，并保留 `actions` 处理编号回复，一次调用即可完成展示和路由。
 
@@ -202,13 +205,17 @@ Agent 集成使用同一命令的 `--json` 输出：发送其中的 `markdown` �
 flowchart TB
     U["学生 / 家长"] --> H["Agent Host<br/>Codex / Claude Code"]
     H --> N["Peter Zhou Navigator<br/>理解意图并路由"]
-    N --> S["Focused Subskills<br/>识别 · 入库 · 详解 · 订正 · 系统学习 · 总览"]
+    N --> S["Focused Subskills<br/>识别 · 入库 · 详解 · 订正 · 系统学习 · 总览 · 电视投影"]
     S --> W["workflow.py<br/>可恢复工作流与唯一下一步"]
     W <--> A["Agent 判断层<br/>原生视觉 · 批改 · 错因推断 · 教学设计"]
     W --> P["确定性 Python 核心<br/>校验 · ID · 状态 · 裁图 · 计分 · 渲染"]
-    C["私有 runtime config<br/>来源目录 · 数据目录"] --> W
+    C["私有 runtime config<br/>来源目录 · 数据目录 · 可选家庭控制 / 电视"] --> W
     P --> D[("本地学生数据<br/>JSON · 截图 · 学习资产")]
     P --> F["学生资产<br/>PDF · HTML · PNG"]
+    P --> HC["可选家庭控制<br/>学习通行判定 · iKuai · DLNA"]
+    P --> TV["按需电视投影<br/>原生 TV APK · 浏览器兼容"]
+    HC --> HD["家庭网络 / 电视"]
+    TV --> HD
     D --> B["Agent Dashboard<br/>进度 · 薄弱点 · 下一步"]
     F --> U
     B --> H
@@ -223,6 +230,8 @@ Peter Zhou 的主入口是 [Navigator Skill](skills/peter-zhou/SKILL.md)。它�
 | `explanation/` | 单题详解、HTML 页面和小黑教学漫画 |
 | `correction-practice/` | 对话订正、电子卷、打印 PDF、扫描卷批改与计分 |
 | `knowledge-learning/` | 图谱约束的系统知识课程与动态教学卡片 |
+| `tv-display/` | 将已验证 Dashboard、错题讲解页或知识课程按需投到原生 TV APK；浏览器保留为兼容适配器 |
+| `home-control/` | 可选的每日学习通行判定和受限家庭设备适配 |
 | `overview/` | 掌握进度、薄弱知识点、资产入口和 Dashboard |
 
 正常工作流统一使用：
@@ -332,6 +341,186 @@ mastery_score = 原题答对次数 × 1.0 + 关联举一反三答对次数 × 1.
 - 最新原题再次答错时，历史分保留，但派生 `needs_repeat_correction=true`。
 - 下一次订正会优先包含该原题，并强制至少增加一道关联举一反三题。
 - Agent 必须使用脚本返回的 `grading_summary` 报告分数，不能自行计算或口述另一套规则。
+
+错题详解 HTML 中的“练一下”也走同一闭环：浏览器只导出已作答题目且不携带
+答案键；脚本从归档解析中找到标准答案，能确定的直接批改，其他答案交给 Agent
+复核。处理后的提交保留在 `answer-submissions/processed/`，答对一次给关联错题
+增加 `1.0`。
+
+## 可选电视投影
+
+Dashboard、错题讲解页和已验证知识课程默认通过独立 Home Hub 与通用 Home Display
+客户端显示；Peter Zhou 原生 APK 和电视浏览器只作为显式回退。DLNA 只保留网络状态短提醒
+和明确标注的静态兜底，HTML 不通过 DLNA 发送。电视投影只读、按需调用，不会把 Peter Zhou
+变成第二个常驻服务或让 Home Hub 持有学生数据。
+
+正常投送由 Agent 调用薄 Adapter；当只有一台电视在线时无需设备配置：
+
+```bash
+python3 skills/peter-zhou/scripts/tv_display.py show-home-hub \
+  --asset-kind explanation \
+  --asset-ref explanation-pages/math/explanation-math-0001/index.html \
+  --hub-url http://<private-hub-ip>:<port> \
+  --json
+```
+
+Adapter 会生成无旧 manifest、资源相对引用、零服务器依赖的 portable 页面，再交给通用
+`home-hub present` 编译和投送；只有收到 rendered Receipt 才报告成功。`status` 与 `stop`
+复用本地归档的 Home Hub Session 路由元数据，不读取或改写错题与掌握度。
+
+原生 Android TV APK 已完成安装、遥控器和三类页面实机验收，实现记录见
+[#28](https://github.com/szsip239/peter-zhou/issues/28)：APK 内置原生电视导航和
+WebView 学习页运行时，不再调用电视系统浏览器。学生专属页面仍由运行主机动态生成、
+校验并作为内容包推送，不会编译进公开 APK。原生客户端代码、离线 MathJax、内容包
+构建和固定 ADB 适配器已实现。部分 TCL 固件会主动切回电视输入，因此原生模式使用
+管理员安装时授权的只读全屏展示服务；服务只在 `show` 会话内运行，到期、返回或
+`stop` 后撤下。`0.2.3` 已在 TCL Android 9 电视完成 Dashboard、错题详解和知识
+课程三类实机验收；浏览器适配器继续作为其他设备的兼容路径。
+
+以下是旧 Peter APK/ADB 回退路径的管理员配置，仅在明确回退时使用：
+
+```bash
+python3 skills/peter-zhou/scripts/runtime_config.py configure-tv-display \
+  --host <private-tv-ip> \
+  --adb-port 5555 \
+  --adapter native \
+  --session-seconds 1800 \
+  --json
+
+python3 skills/peter-zhou/scripts/doctor.py --workflow tv_display --json
+python3 skills/peter-zhou/scripts/tv_display.py probe --json
+```
+
+需要 Google 官方 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。
+Skill 会从 `PETER_ZHOU_ADB`、`PATH` 或 `~/.local/bin/adb` 查找工具，但不会自动安装，
+也不会绕过电视端的网络调试授权。
+
+管理员在仓库根目录构建并安装固定客户端：
+
+```bash
+clients/android-tv/build.sh --json
+clients/android-tv/install.sh --serial <private-tv-ip:5555> --json
+```
+
+已验证的 TCL 固件禁用了普通 `adb install` 时，管理员可以显式增加
+`--tcl-vendor`。该选项只允许安装固定 `com.peterzhou.tv` APK；Agent 和学生对话均
+不能传入包名、Activity、安装服务、远端路径或任意 ADB 参数。
+
+多台管理员主机可以分别配置同一台电视。每台主机都保留自己的私有 runtime config
+和 ADB 密钥，并在电视上独立授权一次；不要在主机之间复制 ADB 私钥或学生 `data/`。
+开发机可以使用自己的非权威开发数据投屏，运行机仍以其本地 `data/` 为唯一学生数据源。
+
+投放实时 Dashboard：
+
+```bash
+python3 skills/peter-zhou/scripts/chat_dashboard.py \
+  --data-dir "$HOME/.peter-zhou/data" \
+  --top-n 5 \
+  --minecraft-html "$HOME/.peter-zhou/data/dashboard/minecraft/index.html"
+
+python3 skills/peter-zhou/scripts/tv_display.py show \
+  --asset-kind dashboard \
+  --asset-ref dashboard/minecraft/index.html \
+  --json
+```
+
+投放已验证知识课程：
+
+```bash
+python3 skills/peter-zhou/scripts/tv_display.py show \
+  --asset-kind knowledge_courseware \
+  --asset-ref knowledge-modules/<subject>/topic-*/courseware.html \
+  --json
+```
+
+投放已归档错题讲解页：
+
+```bash
+python3 skills/peter-zhou/scripts/tv_display.py show \
+  --asset-kind explanation \
+  --asset-ref explanation-pages/<subject>/explanation-<id>/index.html \
+  --json
+
+python3 skills/peter-zhou/scripts/tv_display.py status --json
+python3 skills/peter-zhou/scripts/tv_display.py stop --json
+```
+
+原生模式只接受配置数据目录内的三类固定资产。脚本递归收集 HTML、CSS、图片、SVG 和
+本地 iframe，生成带逐文件 SHA-256 的 `tv_content_bundle.v1`，把外部 MathJax 替换
+为 APK 内置 TeX-to-SVG 运行时，并只向固定应用目录推送一个 ZIP。APK 校验全部文件后
+才显示，最多保留八份可删除缓存。电视版移除答题框和提交 JSON 脚本；答题和计分继续
+在 MacBook 或手机上走原有批改流程。浏览器兼容模式仍使用原来的限时 token 会话。
+
+## 可选学习通行控制
+
+家庭控制默认关闭，并且不影响普通 Peter Zhou 安装。启用时仍使用私有
+`~/.peter-zhou/config.json`，路由器凭据、家庭地址和流量日志不得进入 Git。
+
+```bash
+python3 skills/peter-zhou/scripts/runtime_config.py configure-home-control \
+  --config "$HOME/.peter-zhou/config.json" \
+  --timezone Asia/Shanghai \
+  --daily-mastery-threshold 10 \
+  --service bilibili=PZ_BLOCK_GAME \
+  --service delta_force=PZ_BLOCK_GAME \
+  --dlna-host <private-tv-ip> \
+  --display-seconds 10 \
+  --ikuai-url <local-ikuai-url> \
+  --ikuai-username <web-admin-name> \
+  --ikuai-password-env PETER_ZHOU_IKUAI_PASSWORD \
+  --ikuai-rule-binding PZ_BLOCK_GAME=acl_l7:<pre-created-rule-name> \
+  --json
+
+python3 skills/peter-zhou/scripts/learning_access.py evaluate \
+  --config "$HOME/.peter-zhou/config.json" \
+  --at <offset-aware-iso-time> \
+  --json
+
+python3 skills/peter-zhou/scripts/learning_access.py refresh \
+  --config "$HOME/.peter-zhou/config.json" \
+  --trigger keyword \
+  --adapter ikuai \
+  --at <offset-aware-iso-time> \
+  --json
+
+python3 skills/peter-zhou/scripts/home_control_observation.py compile \
+  --config "$HOME/.peter-zhou/config.json" \
+  --input <private-bilibili-observation.json> \
+  --input <private-delta-force-observation.json> \
+  --at <offset-aware-iso-time> \
+  --output <private-observation-report.json> \
+  --json
+```
+
+`ikuai_control.py probe/status` 是管理员安装与开发阶段的只读诊断命令，不是学生
+功能。当前密码环境变量接入只用于 POC；正式运行时，学生侧 Agent 不得获得路由器
+密码、session 或通用开关命令。
+
+当前 MVP 在可信管理员环境中运行：批改成功后只做单向解锁检查；用户明确提到
+“网络”或“阻断”时执行一次完整策略检查，可能恢复阻断。Dashboard、午夜、启动和
+唤醒都不会自动操作路由器。权限隔离和自动定时恢复留在
+[#27](https://github.com/szsip239/peter-zhou/issues/27)。
+配置只保存 API 地址、Web 用户名和密码环境变量名；密码、session cookie 和 API
+响应中的家庭网络数据不会进入仓库。iKuai 的 SSH 远程维护账号进入的是受限控制台，
+不用于访问控制自动化；浏览器自动化也不是生产依赖。
+
+每日增量等于 Dashboard 当前 `total_mastery_score` 减去当天起始总分；达到
+`10.0` 后两个全网服务一起解锁。当前代码已提供每日基线、批改单向解锁、
+`网络`/`阻断` 完整检查，以及按预绑定 `acl_l7` 规则名称定位、幂等切换和回读验证
+的 iKuai 适配器。DLNA 适配器使用标准 UPnP AVTransport，只在网络规则实际发生
+锁定/解锁转换时显示 8–10 秒全屏 PNG；它会先读取当前媒体状态，结束后尽量恢复
+原 URI，并回读确认提示图已经成为当前媒体。若电视不支持清空 URI，脚本会停止播放、
+标记残留提示 URI 并在后续调用中忽略它，避免把失效临时地址当成用户媒体恢复。
+通知失败不会回滚批改和网络变更。电视实机 A/B 验收进度见
+[#26](https://github.com/szsip239/peter-zhou/issues/26)。
+
+订正卷优先利用卷面空间：长阅读材料可以从当前页开始，并按打印页码自然跨页。
+原题和举一反三题在出卷前必须分别归档非空 `correct_answer` 和
+`expected_answer`；当前不带可打印资产合同的举一反三题不得依赖图片、图表或复杂
+几何构造。不合格候选会在写入题库和生成 PDF 前被拒绝并要求修复或重新出题。
+扫描回卷时，视觉模型只识别题目对应关系、学生答案及题干/配图缺陷。脚本先用归档
+答案确认规范化精确文本、仅句末标点不同的短答案，以及数值相等的纯数字/分数字面量；
+百分号、单位、变量、表达式和其他不匹配项仍交给 Agent 复核，再统一入库和计分。
 
 ## 开发与验证
 

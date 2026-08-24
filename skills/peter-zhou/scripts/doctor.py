@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from source_queue import resolve_pdf_renderer
+
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = SKILL_ROOT.parents[1]
@@ -38,6 +40,40 @@ def check_command(name: str, command: str) -> dict[str, object]:
         "name": name,
         "ok": found is not None,
         "detail": found or f"{command} not found",
+    }
+
+
+def check_android_platform_tools() -> dict[str, object]:
+    configured = os.environ.get("PETER_ZHOU_ADB")
+    if configured:
+        candidate = Path(configured).expanduser().resolve()
+        found = str(candidate) if candidate.is_file() and os.access(candidate, os.X_OK) else None
+    else:
+        found = shutil.which("adb")
+        if not found:
+            user_local = Path.home() / ".local" / "bin" / "adb"
+            if user_local.is_file() and os.access(user_local, os.X_OK):
+                found = str(user_local.resolve())
+    return {
+        "name": "android-platform-tools",
+        "ok": found is not None,
+        "detail": found or "adb not found; install Android SDK Platform-Tools or set PETER_ZHOU_ADB",
+    }
+
+
+def check_pdf_renderer() -> dict[str, object]:
+    try:
+        renderer = resolve_pdf_renderer()
+    except Exception as exc:
+        return {
+            "name": "pdf-renderer",
+            "ok": False,
+            "detail": str(exc),
+        }
+    return {
+        "name": "pdf-renderer",
+        "ok": True,
+        "detail": renderer,
     }
 
 
@@ -106,7 +142,7 @@ def build_report(workflow: str | None = None) -> dict[str, object]:
     ]
     if workflow is None:
         selected_checks = [
-            check_command("pdf-renderer", "pdftoppm"),
+            check_pdf_renderer(),
             check_python_module("pillow", "PIL"),
             check_python_module("reportlab", "reportlab.platypus"),
             check_pdf_font(),
@@ -117,7 +153,7 @@ def build_report(workflow: str | None = None) -> dict[str, object]:
         ]
     elif workflow in {"paper_recognition", "paper_recognition_batch"}:
         selected_checks = [
-            check_command("pdf-renderer", "pdftoppm"),
+            check_pdf_renderer(),
             check_python_module("pillow", "PIL"),
         ]
     elif workflow == "knowledge_courseware":
@@ -132,6 +168,8 @@ def build_report(workflow: str | None = None) -> dict[str, object]:
             check_python_module("reportlab", "reportlab.platypus"),
             check_pdf_font(),
         ]
+    elif workflow == "tv_display":
+        selected_checks = [check_android_platform_tools()]
     else:
         selected_checks = []
     checks = [
@@ -161,6 +199,7 @@ def main() -> int:
             "mistake_explanation",
             "knowledge_courseware",
             "correction_paper",
+            "tv_display",
         ],
         help="Limit checks to one runtime workflow.",
     )

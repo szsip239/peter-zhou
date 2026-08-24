@@ -36,3 +36,11 @@ The exact upstream revisions, file roles, hashes, and license identifiers are re
 
 - `skills/peter-zhou/references/knowledge-graph-source/manifest.json`
 - `skills/peter-zhou/references/knowledge-graph/math-junior-high/manifest.json`
+
+## MathJax
+
+- Upstream: `mathjax/MathJax-src`, npm package `mathjax@3.2.2`
+- Packaged location: `clients/android-tv/app/src/main/assets/runtime/mathjax/tex-svg.js`
+- License: Apache-2.0
+- Use: offline TeX-to-SVG formula rendering inside the embedded Android TV WebView
+- Full license: `clients/android-tv/app/src/main/assets/runtime/mathjax/LICENSE`

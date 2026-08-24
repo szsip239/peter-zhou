@@ -86,7 +86,7 @@ Use TeachAny as inspiration for rich HTML explanations. TeachAny already has a p
 
 For `ExplanationPage`, scripts should own file generation and durable metadata just as they own JSON persistence. The agent supplies structured explanation content, teaching-illustration plans, and an interaction plan; scripts render HTML from local templates, write files under a data directory, and link the generated page from the corresponding `ExplanationArtifact`.
 
-`ExplanationPage` should be compact, wide-screen friendly, and navigable, not a long dump of every artifact field. Render four clickable anchor stages: `原题截图`, `分析错因`, `搭正解`, and `防陷阱练习`. The source crop gets its own full-width row. Analysis uses a core flashcard, a root-cause flashcard, and one full-width Xiaohei comic. Solution uses full-width dynamic-demo and subject-visual blocks. Guard/practice uses first-principles trap logic and concrete transfer-practice questions. On mobile, all blocks collapse into a single ordered stack.
+`ExplanationPage` should be compact, wide-screen friendly, and navigable, not a long dump of every artifact field. Scripts project `explanation_student_view.v1` before rendering. Four anchors lead through `看原题`, `找错因`, `搭正解`, and `练一下`: clean source text precedes a click-to-open crop; concept and reconstructed wrong path share one desktop row; one Xiaohei comic follows; the canonical answer and either a real dynamic asset or 2-4 concise steps form the solution; trap logic and concrete transfer practice finish the page. Subject visuals render only when generated. Internal field labels, duplicate first-principle prose, missing-asset placeholders, and asset indexes are not student content. On mobile, every block collapses into one ordered stack.
 
 Explanation text should be concise enough for a student page. Prefer compact diagnostic statements, checklists, and step cards. Render `formula_latex[]` as LaTeX in the explanation page with MathJax enhancement and a local formatted fallback; common inline math notation should also be formatted readably where supported.
 
@@ -258,7 +258,7 @@ A `PracticeQuestionRecord` must be able to link to multiple original wrong quest
 
 The practice record should carry the generated question, expected answer, solution or grading notes, subject, knowledge tags, linked original wrong-question ids, and answer attempts. This does not introduce `canonical_mistake_id` or merge original mistakes across papers; it is a many-to-many practice relationship layered on top of independent raw mistakes.
 
-Inline 举一反三 questions inside an `ExplanationPage` are different: they are not a long-lived practice-question asset and do not need a `practice_question_id`. They may be regenerated when the user asks. When the student submits answers from an explanation page, the `AnswerSubmissionBundle` stores the question snapshot, `grading_ref`, and linked wrong-question ids; after grading, the agent resolves grading basis from the archived explanation artifact, scripts update the linked wrong-question similar-practice counters directly, and the processed submission remains the attempt archive.
+Inline 举一反三 questions inside an `ExplanationPage` are different: they are not a long-lived practice-question asset and do not need a `practice_question_id`. They may be regenerated when the user asks. When the student submits answers from an explanation page, the `AnswerSubmissionBundle` stores only answered question snapshots, `grading_ref`, and linked wrong-question ids. Explicit archive keys are preserved; historical items without one receive deterministic positional keys such as `transfer-0001` or `check-0001` in both renderer and grader. Script-confirmable answers bypass Agent review, unresolved answers still use it, scripts update linked similar-practice counters directly, and the processed submission remains the attempt archive. The renderer must never invent a filler practice without an archived grading answer.
 
 A `PracticeQuestionRecord` is always single-subject. It must not link to original wrong questions from multiple subjects; every id in `linked_wrong_question_ids` must point to a `RawMistakeRecord` with the same `subject` as the practice question.
 
@@ -373,9 +373,24 @@ Video recommendations remain inside `ExplanationArtifact.video_recommendations`.
 
 `ExplanationArtifact.optional_generation_tasks` is the natural reminder layer for high-cost follow-ups. The default detailed explanation is already complete; optional tasks must name concrete material generation only, such as extra dynamic visual demos, subject diagram generation/redraw, KnowledgePage generation, or verified video search. Default Xiaohei generation is not optional. Every optional generation task requires user confirmation before execution.
 
+## 2026-07-30 — Explanation generation uses a compact Agent draft
+
+The normal mistake-explanation workflow attaches the actual crop to one native-vision
+Agent task and projects only teaching-relevant `RawMistakeRecord` evidence into the
+prompt. New Agent output is `explanation_draft.v2`, which owns interpretation and
+teaching judgment but not durable archive bookkeeping.
+
+`cache-artifact` deterministically maps that draft into the existing
+`ExplanationArtifact`: it derives the historical nine-section shape, creates the
+default Xiaohei `root_cause_portrait`, and initializes generated assets, optional
+high-cost tasks, videos, and HTML state. This keeps existing renderers and archives
+compatible while removing duplicated model output and preventing the Agent from
+authoring script-owned persistence fields. Historical full-shape candidates remain
+accepted only for compatibility.
+
 Rich explanation pages are local HTML only and are the default presentation for detailed explanations. `explain_mistake.py render-page` uses `skills/peter-zhou/templates/explanation-page.html`, validates that placeholders are removed and the declared interaction is present, writes under `data/explanation-pages/<subject>/<explanation_id>/index.html`, and updates `html_ref`. It does not use TeachAny publishing, TTS, knowledge-tree registration, AI tutor, or gallery workflows.
 
-The detailed explanation page layout should use four navigation stages: `原题截图`, `分析错因`, `搭正解`, and `防陷阱练习`. The source crop occupies its own full-width row. The analysis/root-cause stage uses two flashcards plus one full-width Xiaohei comic; Xiaohei is no longer scattered through later sections. The solution stage uses full-width blocks: a step-reveal/dynamic-demo card followed by a subject visual card. The guard/practice stage uses two flashcards: first-principles trap logic and 2-3 concrete practice/check questions. On mobile these blocks collapse into a single ordered stack.
+The detailed explanation page layout uses four navigation stages: `看原题`, `找错因`, `搭正解`, and `练一下`. Clean canonical source text and the student's answer precede a click-to-open crop. Analysis uses an examiner-perspective concept card and reconstructed wrong-path card, followed by one full-width Xiaohei comic. Solution shows the canonical answer once, then either a real dynamic asset or 2-4 concise steps; an absent subject visual is omitted. Guard/practice shows reusable trap checks and 2-3 archived transfer tasks without repeating the first principle. On mobile these blocks collapse into a single ordered stack.
 
 ## 2026-06-21 — Correction-practice data loop is script-owned; returned-paper matching remains HITL
 
@@ -515,6 +530,154 @@ context and submits `agent_chat_item_grading.v1` together with the student's ans
 in one resume. Scripts still create `AnswerSubmissionBundle`, normalize the grade,
 and apply exactly-once mastery updates. The historical two-resume path remains a
 compatibility contract for already-running installations.
+
+## 2026-07-30 — Printed text emphasis is canonical structured data
+
+Question meaning may depend on printed dots, straight underlines, or wavy underlines.
+Recognition therefore stores each student-visible target in `text_marks[]` with an
+exact field, text, one-based occurrence, and style. The renderer, not the Agent,
+turns that structure into PDF/HTML emphasis. Plain prose such as “解释加点字” is not
+enough because the target cannot be reconstructed reliably after intake.
+
+The recognition review reports `missing_text_marks`, and the correction-paper
+printability gate refuses approval while a mark-dependent question has no structured
+target. `text_marks` is included in the print fingerprint, so repairing or changing a
+target invalidates an earlier approval. Existing records are repaired only by
+native-vision comparison with their source crop and script-owned `apply-review`.
+
+Returned-scan review also receives the expected marks from the canonical record.
+For an unanswered mark-dependent item, the Agent must report the printed visibility
+of every exact target. Script normalization rejects an omitted check or a result that
+claims the question is answerable while a required mark is missing. This prevents a
+semantic record from being mistaken for proof that the issued paper rendered the mark.
+
+## 2026-07-24 — Optional learning access derives from canonical grading evidence
+
+Home-network access control is an optional adapter, not a new Peter Zhou runtime or a
+second learning database. Dashboard and access policy share one live aggregate:
+`total_mastery_score`, the sum of every current `is_wrong=true` record's script-owned
+`mastery_score`. The daily access delta is the current aggregate minus the stored
+local-day starting aggregate. Correction-paper grading and Agent-chat grading already
+update the underlying correction counters through the same exactly-once path.
+
+The confirmed policy unlocks both configured whole-LAN service rules when the daily
+delta reaches `10.0`. In the MVP, restoring the blocked state is not an automatic
+midnight, startup, wake, or Dashboard side effect. A user message containing `网络` or
+`阻断` explicitly routes to one fixed-policy re-evaluation; it does not select the
+resulting state. The Agent may
+report and route a script-generated `LearningAccessDecision`, but it must not calculate
+points, invent traffic targets, or author firewall rules.
+
+iKuai rules are pre-created named objects listed in private runtime configuration.
+Before a target enters either rule, it must be observed in router URL/application/
+connection logs and classified as observed, inferred, or unknown. An adapter may toggle
+only the configured allowlist, must verify the resulting state, and must fail without a
+write when current state cannot be read. Personal addresses, credentials, sessions, and
+traffic evidence never enter Git.
+
+The observation compiler accepts only directly transcribed router-log fields from
+paired baseline and controlled-reproduction windows. A target seen in both windows is
+kept as observed background evidence but excluded from candidates. The compiler labels
+missing baseline/identity/endpoint evidence `unknown` and always emits
+`rule_write_allowed=false`.
+Potential `inferred` targets belong to a later human review artifact and cannot be
+promoted by the observation compiler or supplied to the router adapter.
+
+The production automation boundary is a CLI adapter over iKuai's local Web JSON API,
+not browser automation and not the restricted SSH maintenance console. Runtime
+configuration may store the local endpoint, Web username, and a credential-source
+name, but never a password, token, or session cookie. The first live capability is a
+read-only firmware probe; rule status and reconciliation remain blocked until the
+installed firmware's rule/log functions are observed and reviewed.
+
+The student-facing Agent is not a network-control principal. It may display current
+progress and a script-derived verified state, but it may not accept or translate
+natural-language lock, unlock, postpone, or override requests. Production router
+credentials must be unavailable to that Agent process; the environment-variable
+credential path is POC-only.
+
+Production reconciliation is privilege-separated. It has a fixed administrator-owned
+policy and credential store, accepts no desired-state or router-rule arguments, and
+recomputes the local-day decision from canonical grading evidence before each write.
+Successful grading persistence may run an unlock-only check; a below-threshold result
+must not restore blocking. The explicit `网络`/`阻断` route is the only full MVP
+reconciliation and may restore blocking from the fixed policy. Dashboard remains
+read-only. Automatic protected reset and credential isolation are deferred to issue
+#27.
+This protects the conversational product boundary; a macOS administrator can still
+bypass local controls and is outside the threat model.
+
+## 2026-08-01 — HTML learning assets use an on-demand TV browser, not DLNA
+
+DLNA and HTML display are different modules at different seams. The home-control DLNA
+adapter remains a transition-only full-screen PNG notice because AVTransport does not
+provide an HTML/JavaScript runtime. A validated Minecraft Dashboard or ExplanationPage
+uses the independent `TVDisplay` interface: `probe`, `show`, `status`, and `stop`.
+
+The Android-TV adapter is script-owned. It accepts no arbitrary URL, path, package,
+activity, ADB argument, or shell text. `show` validates one contained Peter Zhou asset,
+projects a WebView-compatible read-only bundle, copies only referenced local files into
+a hashed manifest, and exposes that manifest behind a random token for a bounded
+on-demand HTTP session. It launches only the fixed Android VIEW intent and reports
+`display_verified` only after the television fetches the entry page.
+
+Television presentation is not an answer-entry surface. The projection removes answer
+fields, submission JSON, grading scripts, and external MathJax while preserving local
+formula fallbacks, images, teaching content, and navigation. Canonical HTML remains
+unchanged, and grading/mastery continue through the existing MacBook/phone submission
+workflow. Runtime configuration stores only the private target, ADB port, and session
+duration; Android tooling and authorization remain administrator-owned prerequisites.
+No always-on Peter Zhou service is introduced.
+
+## 2026-08-03 — Native APK is the target TV learning client
+
+The validated TCL Android-TV APK POC changes the target display adapter, not the
+Peter Zhou ownership model. Issue #28 passed real-device P0 acceptance on 2026-08-04;
+the bounded browser projection remains a compatibility fallback. The target is a
+native TV shell with an embedded Android System WebView: Peter Zhou no longer launches
+or depends on the television's browser application, but it also does not bundle a full
+Chromium or Gecko engine.
+
+The APK packages the reusable rendering runtime: TV navigation and focus, local formula
+support, controlled HTML/JavaScript execution, content validation, and a disposable
+cache. Personal Dashboard, ExplanationPage, and KnowledgeModule output must not be
+baked into the distributable APK. The runtime host builds a manifest- and hash-verified
+`tv_content_bundle.v1`, publishes it through the fixed `TVDisplay` interface, and
+remains authoritative for generated assets and all student data.
+
+P0 is read-only and must support real local images, SVG, local iframe animation,
+formulas, D-pad navigation, scrolling, animation controls, and predictable Back
+behavior without external network access. The confirmed scope excludes drafts and
+answer submission from the APK. The television must never own answer keys, grading,
+mastery calculation, recognition, model access, or router control. `build-bundle`,
+`probe`, `show`, `status`, and `stop` remain the Agent-facing contract while the device
+adapter migrates from system-browser launch to the native client.
+
+The target TCL firmware reclaims the foreground for its TV-input Activity several
+seconds after a side-loaded Activity starts. Native host projection therefore uses a
+fixed, administrator-authorized `DisplayOverlayService` instead of a relaunch loop or
+kiosk mode. The service is read-only, loads only verified bundles, receives only the
+fixed bundle id plus configured expiry, and is removed by Back, expiry, or `stop`.
+Installation owns the one-time Android display-overlay app-op; normal Agent calls
+cannot grant it. `display_verified` requires fresh WebView readiness and stable
+foreground ownership. The Leanback Activity remains the manually launchable native
+home shell, while the bounded service owns host-initiated presentation on affected
+firmware.
+
+Android 9 prevents the ADB shell from starting that background service directly. The
+fixed exported `MainActivity` is therefore the only device entry point for host
+projection: it accepts only the fixed bundle id and configured expiry, starts the
+in-package service while foreground, then finishes. It is `singleTop` and handles both
+initial and subsequent intents so an installer-opened home Activity cannot swallow a
+later projection request. A service overlay already holding focus means host launch
+must not use `am start -W`; readiness and foreground checks remain the authoritative
+completion signal.
+
+The target System WebView is Chromium 66 and does not understand OKLCH colors used by
+current learning templates. The projection compiler converts the supported simple
+`oklch(L C h)` form to deterministic clipped sRGB hex values inside disposable TV
+bundles. Canonical HTML remains unchanged. This compatibility transform sits beside
+the existing `color-mix()` fallback and applies to inline and referenced CSS.
 
 ## 2026-07-16 — One resumable workflow interface, unified answer evidence
 

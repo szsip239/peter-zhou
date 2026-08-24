@@ -20,6 +20,7 @@ from agent_chat_review import (
 )
 from intake_recognition import ingest_recognition_result, mark_source_failed
 from json_store import atomic_write_bytes, atomic_write_json, atomic_write_text, load_store
+from learning_access import refresh_after_grading
 from mastery import mastery_score
 from mistake_repository import get_mistake
 from recognize_manifest import (
@@ -32,7 +33,9 @@ from submission_intake import (
     apply_grading,
     build_grading_prompt,
     import_submission,
+    merge_grading_results,
     normalize_returned_scan,
+    prepare_grading,
     route_source,
 )
 from validate_record import (
@@ -139,37 +142,87 @@ def recognition_start(data_dir: Path, run: dict[str, Any]) -> None:
                 outcome="success",
                 at=run["updated_at"],
             )
+    pending_paper_ids = [
+        paper["correction_paper_id"]
+        for paper in load_store(data_dir / "correction-papers" / "index.json")
+        if paper.get("status") == "generated"
+        and isinstance(paper.get("correction_paper_id"), str)
+    ]
+    if pending_paper_ids:
+        start_source_classification(data_dir, run, manifest, pending_paper_ids)
+        return
+    start_native_recognition(data_dir, run, manifest)
+
+
+def start_source_classification(
+    data_dir: Path,
+    run: dict[str, Any],
+    manifest: dict[str, Any],
+    pending_paper_ids: list[str],
+) -> None:
     run_dir = workflow_path(data_dir, run["workflow_id"]).parent
-    prompt_path = run_dir / "native-vision-prompt.md"
-    route_contract = """
+    prompt_path = run_dir / "source-classification-prompt.md"
+    atomic_write_text(
+        prompt_path,
+        f"""# Peter Zhou Source Classification
 
-## Source routing before normal recognition
+Inspect only the first rendered page. Decide whether it is a returned Peter Zhou
+correction paper or a normal school paper. Do not recognize questions, crop images,
+read student answers, or create assets in this step.
 
-First decide whether this source is a normal school paper or a returned Peter Zhou
-correction paper.
-
-- For a normal school paper, return the requested `recognition_result.v1` directly.
-- For a returned Peter Zhou correction paper, do not extract school-paper mistakes.
-  Return only:
+Known unanswered correction-paper ids:
 
 ```json
-{
+{json.dumps(pending_paper_ids, ensure_ascii=False)}
+```
+
+Return `source_route_result.v1` only. Use the visible Peter Zhou title/layout and
+printed correction-paper id as evidence. Never guess an id.
+
+```json
+{{
   "schema_version": "source_route_result.v1",
-  "document_kind": "peter_zhou_correction_paper",
+  "document_kind": "peter_zhou_correction_paper | school_paper",
   "correction_paper_id": "correction-paper-0001",
   "confidence": 0.95,
   "needs_review": false
-}
+}}
 ```
-
-Use a visible Peter Zhou title/layout and correction-paper id as evidence. Do not
-guess a correction-paper id when it is not visible.
-"""
-    atomic_write_text(prompt_path, build_recognition_prompt(manifest) + route_contract)
+""",
+    )
+    first_page = manifest["pages"][0]["image_path"]
     run.update(
         {
             "status": "waiting_for_agent",
-            "completed_steps": ["prepare", "build_prompt"],
+            "completed_steps": ["prepare", "build_route_prompt"],
+            "current_step": "source_classification",
+            "next_action": next_action(
+                "agent_task",
+                prompt_path,
+                [first_page],
+                "source_route_result.v1",
+                (
+                    f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
+                    f"--workflow-id {run['workflow_id']} --agent-output <source-route.json> --json"
+                ),
+            ),
+        }
+    )
+
+
+def start_native_recognition(
+    data_dir: Path,
+    run: dict[str, Any],
+    manifest: dict[str, Any],
+) -> None:
+    manifest_path = Path(run["inputs"]["source_manifest_path"])
+    run_dir = workflow_path(data_dir, run["workflow_id"]).parent
+    prompt_path = run_dir / "native-vision-prompt.md"
+    atomic_write_text(prompt_path, build_recognition_prompt(manifest))
+    run.update(
+        {
+            "status": "waiting_for_agent",
+            "completed_steps": [*run["completed_steps"], "build_prompt"],
             "current_step": "native_vision",
             "next_action": next_action(
                 "agent_task",
@@ -340,7 +393,11 @@ def resume_recognition_child(
     agent_output: Path,
     now: str,
 ) -> None:
-    if child["current_step"] in {"native_vision", "source_route_review"}:
+    if child["current_step"] in {
+        "source_classification",
+        "native_vision",
+        "source_route_review",
+    }:
         resume_recognition(data_dir, child, agent_output, now)
     elif child["current_step"] == "returned_scan_extraction":
         resume_returned_scan(data_dir, child, agent_output, now)
@@ -386,17 +443,79 @@ def resume_recognition_batch(
     advance_recognition_batch(data_dir, run, now)
 
 
+def prepare_workflow_grading(
+    data_dir: Path,
+    run: dict[str, Any],
+    submission_id: str,
+    prompt_name: str,
+    now: str,
+) -> dict[str, Any]:
+    run_dir = workflow_path(data_dir, run["workflow_id"]).parent
+    prompt_path = run_dir / prompt_name
+    preparation_path = run_dir / "grading-preparation.json"
+    prepared = prepare_grading(
+        data_dir,
+        submission_id,
+        prompt_path,
+        preparation_path,
+        now,
+    )
+    run["inputs"]["grading_preparation_path"] = str(preparation_path)
+    run["artifacts"] = [
+        *run["artifacts"],
+        {"kind": "grading_preparation", "ref": str(preparation_path)},
+    ]
+    return prepared
+
+
+def resolved_grading_result_path(
+    data_dir: Path,
+    run: dict[str, Any],
+    agent_output: Path,
+) -> Path:
+    preparation_path_value = run["inputs"].get("grading_preparation_path")
+    if not isinstance(preparation_path_value, str):
+        return agent_output
+    preparation_path = Path(preparation_path_value)
+    preparation = json.loads(preparation_path.read_text(encoding="utf-8"))
+    if not preparation.get("unresolved_item_ids"):
+        return agent_output
+    output = workflow_path(data_dir, run["workflow_id"]).parent / "merged-grading-result.json"
+    merge_grading_results(
+        data_dir,
+        run["inputs"]["submission_id"],
+        preparation_path,
+        agent_output,
+        output,
+    )
+    return output
+
+
 def answer_grading_start(data_dir: Path, run: dict[str, Any]) -> None:
     submission_file = Path(run["inputs"]["submission_file_path"])
     imported = import_submission(data_dir, submission_file)
-    run_dir = workflow_path(data_dir, run["workflow_id"]).parent
-    prompt_path = run_dir / "grading-prompt.md"
-    build_grading_prompt(data_dir, imported["submission_id"], prompt_path)
     run["inputs"]["submission_id"] = imported["submission_id"]
+    run["artifacts"] = [{"kind": "answer_submission", "ref": imported["submission_ref"]}]
+    prepared = prepare_workflow_grading(
+        data_dir,
+        run,
+        imported["submission_id"],
+        "grading-prompt.md",
+        run["created_at"],
+    )
+    run["completed_steps"] = ["prepare", "import_submission", "prepare_grading"]
+    if not prepared["requires_agent"]:
+        resume_answer_grading(
+            data_dir,
+            run,
+            Path(prepared["grading_result_path"]),
+            run["created_at"],
+        )
+        return
+    prompt_path = Path(prepared["prompt_path"])
     run.update(
         {
             "status": "waiting_for_agent",
-            "completed_steps": ["prepare", "import_submission", "build_grading_prompt"],
             "current_step": "grading",
             "next_action": next_action(
                 "agent_task",
@@ -408,13 +527,12 @@ def answer_grading_start(data_dir: Path, run: dict[str, Any]) -> None:
                     f"--workflow-id {run['workflow_id']} --agent-output <grading.json> --json"
                 ),
             ),
-            "artifacts": [{"kind": "answer_submission", "ref": imported["submission_ref"]}],
         }
     )
 
 
 def explanation_start(data_dir: Path, run: dict[str, Any]) -> None:
-    from explain_mistake import build_explanation_prompt
+    from explain_mistake import build_explanation_prompt, explanation_input_refs
 
     wrong_question_id = run["inputs"]["wrong_question_id"]
     if not run["inputs"].get("regenerate"):
@@ -468,8 +586,8 @@ def explanation_start(data_dir: Path, run: dict[str, Any]) -> None:
             "next_action": next_action(
                 "agent_task",
                 prompt_path,
-                [],
-                "explanation_artifact_candidate.v1",
+                explanation_input_refs(data_dir, wrong_question_id),
+                "explanation_draft.v2",
                 (
                     f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
                     f"--workflow-id {run['workflow_id']} --agent-output <explanation.json> --json"
@@ -827,12 +945,29 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
         candidate = json.loads(agent_output.read_text(encoding="utf-8"))
     except json.JSONDecodeError:
         candidate = None
+    if (
+        run["current_step"] == "source_classification"
+        and not (
+            isinstance(candidate, dict)
+            and candidate.get("schema_version") == "source_route_result.v1"
+        )
+    ):
+        raise ValidationError(
+            "source classification must return source_route_result.v1"
+        )
     if isinstance(candidate, dict) and candidate.get("schema_version") == "source_route_result.v1":
         route = route_source(agent_output)
         if route["route"] != "answer_grading":
-            raise ValidationError(
-                "school-paper route must return recognition_result.v1 in the same Agent task"
-            )
+            if run["current_step"] not in {
+                "source_classification",
+                "source_route_review",
+            }:
+                raise ValidationError(
+                    "school-paper route is only valid during source classification"
+                )
+            start_native_recognition(data_dir, run, manifest)
+            run["updated_at"] = now
+            return
         if route["needs_review"]:
             route_candidate_path = run_dir / "source-route-candidate.json"
             atomic_write_json(route_candidate_path, candidate)
@@ -854,6 +989,11 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
             )
             return
         returned_file = Path(manifest["source_path"])
+        returned_page_paths = [
+            str(Path(page["image_path"]))
+            for page in manifest["pages"]
+            if isinstance(page, dict) and isinstance(page.get("image_path"), str)
+        ]
         prompt_path = run_dir / "returned-scan-prompt.md"
         build_returned_scan_prompt(
             data_dir,
@@ -863,19 +1003,19 @@ def resume_recognition(data_dir: Path, run: dict[str, Any], agent_output: Path, 
         )
         run["inputs"]["correction_paper_id"] = route["correction_paper_id"]
         run["inputs"]["returned_file_path"] = str(returned_file)
+        run["inputs"]["returned_page_image_paths"] = returned_page_paths
         run.update(
             {
                 "status": "waiting_for_agent",
                 "completed_steps": [
-                    "prepare",
-                    "build_prompt",
+                    *run["completed_steps"],
                     "route_returned_correction_paper",
                 ],
                 "current_step": "returned_scan_extraction",
                 "next_action": next_action(
                     "agent_task",
                     prompt_path,
-                    [str(returned_file)],
+                    returned_page_paths or [str(returned_file)],
                     "returned_scan_answers.v1",
                     (
                         f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
@@ -988,20 +1128,45 @@ def build_returned_scan_prompt(
     )
     if paper is None:
         raise ValidationError(f"correction paper not found: {correction_paper_id}")
+    item_map: list[dict[str, str]] = []
+    display_index = 1
+    for wrong_question_id in paper["source_wrong_question_ids"]:
+        mistake = get_mistake(data_dir, wrong_question_id)
+        item_map.append(
+            {
+                "question_number": str(display_index),
+                "submission_item_id": f"item-{display_index:04d}",
+                "target_kind": "original_wrong_question",
+                "subject": wrong_question_id.split("-", 1)[0],
+                "wrong_question_id": wrong_question_id,
+                "expected_text_marks": mistake.get("text_marks") or [],
+            }
+        )
+        display_index += 1
+    for practice_question_id in paper["practice_question_ids"]:
+        parts = practice_question_id.split("-")
+        item_map.append(
+            {
+                "question_number": str(display_index),
+                "submission_item_id": f"item-{display_index:04d}",
+                "target_kind": "stored_practice_question",
+                "subject": parts[1] if len(parts) > 2 else "unknown",
+                "practice_question_id": practice_question_id,
+            }
+        )
+        display_index += 1
     atomic_write_text(
         output,
         f"""# Peter Zhou Returned Correction Paper Prompt
 
-Use model-native vision to read the returned answer sheet image/PDF. Do not use OCR
-as the primary path. Match answers only against the saved correction-paper metadata.
-Use printed page numbers and the printed correction-paper id instead of assuming the
-input file or rendered page order is correct.
+Use model-native vision to read only the student's handwritten answers from the
+provided rendered page images. Do not use OCR as the primary path. Use printed page numbers
+and the printed correction-paper id instead of assuming render order is correct.
 
 correction_paper_id: {correction_paper_id}
-returned_file: {returned_file}
 
 ```json
-{json.dumps(paper, ensure_ascii=False, indent=2)}
+{json.dumps(item_map, ensure_ascii=False, indent=2)}
 ```
 
 Return JSON only using `returned_scan_answers.v1`. Every item must be a valid
@@ -1009,23 +1174,48 @@ AnswerSubmissionBundle item target. Include `extraction_confidence` and
 `needs_review`; never guess unclear handwriting or an unclear item match. Include
 only visibly answered items. Blank answers must not be submitted as attempts.
 
-Review every unanswered item for question-generation defects in the stem and any
-diagram/figure. Add `unanswered_item_reviews` entries with:
+Do not crop or save per-question screenshots. Do not recreate stems, diagrams, or
+question assets, and do not derive answer keys. The issued question and answer key
+already exist in durable JSON.
+
+For an unanswered item, add an `unanswered_item_reviews` entry only when a missing,
+cropped, mismatched, or unreadable stem/diagram is directly visible, or when the scan
+prevents deciding whether the item was answerable. Omit normal blank items. Long
+questions may continue on the next printed page, so check that continuation before
+reporting a defect.
+
+Exception: every unanswered item whose `expected_text_marks` is non-empty must have
+one review entry. Compare each expected target with the actual printed returned page,
+not merely with the JSON wording. Return one `text_mark_checks` item for every expected
+target, copying field/text/occurrence/style exactly and setting visibility to
+`visible`, `missing`, or `unclear`. Missing marks require
+`question_status=defective` and `issue_types=["missing_text_marks"]`; unclear marks
+require `question_status=unclear` and `issue_types=["unclear_text_marks"]`.
 
 ```json
 {{
-  "question_number": "13",
-  "subject": "math",
-  "wrong_question_id": "math-0004",
-  "question_status": "answerable",
-  "issue_types": [],
-  "review_notes": "题干和配图完整，可正常作答。",
-  "confidence": 0.95
+  "question_number": "8",
+  "subject": "chinese",
+  "wrong_question_id": "chinese-0003",
+  "question_status": "defective",
+  "issue_types": ["missing_text_marks"],
+  "review_notes": "题面写有“加点字”，但目标字下方没有显示着重号。",
+  "confidence": 0.98,
+  "text_mark_checks": [
+    {{
+      "field": "original_question",
+      "text": "善",
+      "occurrence": 1,
+      "style": "dot",
+      "visibility": "visible | missing | unclear"
+    }}
+  ]
 }}
 ```
 
 Use `question_status=defective` with concrete `issue_types` such as
-`missing_stem`, `missing_diagram`, `cropped_diagram`, or `diagram_label_mismatch`.
+`missing_stem`, `missing_diagram`, `cropped_diagram`, `diagram_label_mismatch`, or
+`missing_text_marks`.
 Use `unclear` only when the scan itself prevents a reliable decision.
 """,
     )
@@ -1089,29 +1279,48 @@ def start_returned_scan_grading(
     now: str,
 ) -> None:
     imported = import_submission(data_dir, bundle_path)
-    run_dir = workflow_path(data_dir, run["workflow_id"]).parent
-    prompt_path = run_dir / "returned-scan-grading-prompt.md"
-    build_grading_prompt(data_dir, imported["submission_id"], prompt_path)
     run["inputs"]["submission_id"] = imported["submission_id"]
+    run["artifacts"] = [
+        *run["artifacts"],
+        {"kind": "answer_submission", "ref": imported["submission_ref"]},
+    ]
+    prepared = prepare_workflow_grading(
+        data_dir,
+        run,
+        imported["submission_id"],
+        "returned-scan-grading-prompt.md",
+        now,
+    )
+    run["completed_steps"] = [
+        *run["completed_steps"],
+        "normalize_returned_scan",
+        "import_submission",
+        "prepare_grading",
+    ]
+    if not prepared["requires_agent"]:
+        resume_returned_scan_grading(
+            data_dir,
+            run,
+            Path(prepared["grading_result_path"]),
+            now,
+        )
+        return
+    prompt_path = Path(prepared["prompt_path"])
+    grading_input_refs = [imported["submission_ref"]]
     run.update(
         {
             "status": "waiting_for_agent",
-            "completed_steps": [*run["completed_steps"], "normalize_returned_scan", "import_submission"],
             "current_step": "returned_scan_grading",
             "next_action": next_action(
                 "agent_task",
                 prompt_path,
-                [imported["submission_ref"]],
+                grading_input_refs,
                 "answer_grading_result.v1",
                 (
                     f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
                     f"--workflow-id {run['workflow_id']} --agent-output <grading.json> --json"
                 ),
             ),
-            "artifacts": [
-                *run["artifacts"],
-                {"kind": "answer_submission", "ref": imported["submission_ref"]},
-            ],
             "updated_at": now,
         }
     )
@@ -1177,7 +1386,47 @@ def resume_returned_scan_grading(
     agent_output: Path,
     now: str,
 ) -> None:
-    summary = apply_grading(data_dir, run["inputs"]["submission_id"], agent_output)
+    raw_grading = json.loads(agent_output.read_text(encoding="utf-8"))
+    raw_items = raw_grading.get("items") if isinstance(raw_grading, dict) else None
+    if isinstance(raw_items, list) and any(
+        isinstance(item, dict) and item.get("needs_review") is True
+        for item in raw_items
+    ):
+        review_path = (
+            workflow_path(data_dir, run["workflow_id"]).parent
+            / "returned-scan-grading-review.json"
+        )
+        atomic_write_json(review_path, raw_grading)
+        run.update(
+            {
+                "status": "waiting_for_user_review",
+                "completed_steps": [*run["completed_steps"], "grade_unresolved"],
+                "current_step": "returned_scan_grading_review",
+                "next_action": {
+                    "kind": "user_review",
+                    "required_output_schema": "answer_grading_result.v1",
+                    "candidate_ref": str(review_path),
+                    "resume_command": (
+                        f"python3 skills/peter-zhou/scripts/workflow.py resume --data-dir {data_dir} "
+                        f"--workflow-id {run['workflow_id']} --agent-output <reviewed-grading.json> --json"
+                    ),
+                },
+                "updated_at": now,
+            }
+        )
+        return
+    grading_result_path = resolved_grading_result_path(data_dir, run, agent_output)
+    summary = apply_grading(
+        data_dir,
+        run["inputs"]["submission_id"],
+        grading_result_path,
+    )
+    awarded_points = sum(
+        change["points_awarded"]
+        for item in summary["grading_summary"]["items"]
+        for change in item["mastery_changes"]
+    )
+    learning_access = refresh_after_grading(data_dir, now, awarded_points)
     complete_returned_correction_paper(data_dir, run, now)
     run.update(
         {
@@ -1190,27 +1439,29 @@ def resume_returned_scan_grading(
                 {"kind": "processed_submission", "ref": summary["processed_ref"]},
             ],
             "result_summary": summary["grading_summary"],
+            "learning_access": learning_access,
             "updated_at": now,
         }
     )
 
 
 def resume_answer_grading(data_dir: Path, run: dict[str, Any], agent_output: Path, now: str) -> None:
+    grading_result_path = resolved_grading_result_path(data_dir, run, agent_output)
     summary = apply_grading(
         data_dir,
         run["inputs"]["submission_id"],
-        agent_output,
+        grading_result_path,
     )
+    awarded_points = sum(
+        change["points_awarded"]
+        for item in summary["grading_summary"]["items"]
+        for change in item["mastery_changes"]
+    )
+    learning_access = refresh_after_grading(data_dir, now, awarded_points)
     run.update(
         {
             "status": "completed",
-            "completed_steps": [
-                "prepare",
-                "import_submission",
-                "build_grading_prompt",
-                "grading",
-                "apply_grading",
-            ],
+            "completed_steps": [*run["completed_steps"], "grade", "apply_grading"],
             "current_step": None,
             "next_action": None,
             "artifacts": [
@@ -1218,6 +1469,7 @@ def resume_answer_grading(data_dir: Path, run: dict[str, Any], agent_output: Pat
                 {"kind": "processed_submission", "ref": summary["processed_ref"]},
             ],
             "result_summary": summary["grading_summary"],
+            "learning_access": learning_access,
             "error": None,
             "updated_at": now,
         }
@@ -1391,7 +1643,7 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     if run["status"] == "completed":
         return run, True
     if run["status"] == "waiting_for_agent" and args.agent_output is not None:
-        record_agent_task_resumed(run, args.now)
+        record_agent_task_resumed(run, args.now, args.agent_output)
     if args.stop:
         if run["workflow_kind"] != "agent_chat_review":
             raise ValidationError("--stop is only supported for agent_chat_review")
@@ -1443,13 +1695,20 @@ def resume_workflow(args: argparse.Namespace) -> tuple[dict[str, Any], bool]:
     if not args.agent_output.is_file():
         raise ValidationError(f"agent output not found: {args.agent_output}")
     if run["workflow_kind"] == "paper_recognition":
-        if run["current_step"] in {"native_vision", "source_route_review"}:
+        if run["current_step"] in {
+            "source_classification",
+            "native_vision",
+            "source_route_review",
+        }:
             resume_recognition(args.data_dir, run, args.agent_output, args.now)
         elif run["current_step"] == "returned_scan_extraction":
             resume_returned_scan(args.data_dir, run, args.agent_output, args.now)
         elif run["current_step"] == "returned_scan_review":
             start_returned_scan_grading(args.data_dir, run, args.agent_output, args.now)
-        elif run["current_step"] == "returned_scan_grading":
+        elif run["current_step"] in {
+            "returned_scan_grading",
+            "returned_scan_grading_review",
+        }:
             resume_returned_scan_grading(args.data_dir, run, args.agent_output, args.now)
         else:
             raise ValidationError(f"unsupported recognition step: {run['current_step']}")
@@ -1631,6 +1890,12 @@ def finish_chat_item_grading(
 ) -> None:
     submission_id = run["inputs"]["pending_submission_id"]
     summary = apply_grading(data_dir, submission_id, grading_path)
+    awarded_points = sum(
+        change["points_awarded"]
+        for item in summary["grading_summary"]["items"]
+        for change in item["mastery_changes"]
+    )
+    run["learning_access"] = refresh_after_grading(data_dir, now, awarded_points)
     processed_path = data_dir / summary["processed_ref"]
     processed = json.loads(processed_path.read_text(encoding="utf-8"))
     grade = processed["grading_result"]["items"][0]

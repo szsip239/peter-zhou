@@ -99,6 +99,40 @@ class SshSourceSyncTests(unittest.TestCase):
             self.assertIn("PubkeyAuthentication=no", joined)
             self.assertIn("KbdInteractiveAuthentication=no", joined)
 
+    def test_identity_transport_uses_only_the_configured_identity(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            bin_dir, _ = self.prepare_fake_transport(root, [])
+            identity_file = root / "k9_ed25519"
+            identity_file.write_text("test-only-key", encoding="utf-8")
+            auth_log = root / "ssh-args.json"
+            ssh = bin_dir / "ssh"
+            ssh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                f"Path({str(auth_log)!r}).write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+                "print('[]')\n",
+                encoding="utf-8",
+            )
+            ssh.chmod(0o755)
+
+            result = self.run_refresh(
+                root,
+                bin_dir,
+                "--identity-file",
+                str(identity_file),
+            )
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            args = json.loads(auth_log.read_text(encoding="utf-8"))
+            joined = " ".join(args)
+            self.assertIn(f"-i {identity_file.resolve()}", joined)
+            self.assertIn("BatchMode=yes", joined)
+            self.assertIn("PreferredAuthentications=publickey", joined)
+            self.assertIn("PasswordAuthentication=no", joined)
+            self.assertIn("IdentitiesOnly=yes", joined)
+
     def test_refresh_downloads_only_new_remote_files_and_prepares_queue(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

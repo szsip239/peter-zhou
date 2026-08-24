@@ -359,6 +359,7 @@ def overview_report(data_dir: Path, top_n: int) -> dict[str, Any]:
     return {
         "total_wrong_count": total,
         "mastered_wrong_count": mastered,
+        "total_mastery_score": round(sum(mastery_score(record) for record in records), 2),
         "unmastered_wrong_count": unmastered,
         "repeat_correction_count": sum(
             1 for record in records if needs_repeat_correction(record)

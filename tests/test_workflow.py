@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from pathlib import Path
 import base64
 import json
@@ -31,13 +33,19 @@ class WorkflowTests(unittest.TestCase):
     def run_workflow(
         self, *args: str, env: dict[str, str] | None = None
     ) -> subprocess.CompletedProcess[str]:
+        process_env = os.environ.copy()
+        process_env["PETER_ZHOU_CONFIG"] = str(
+            ROOT / ".test-runtime-config-not-present.json"
+        )
+        if env:
+            process_env.update(env)
         return subprocess.run(
             [sys.executable, str(WORKFLOW), *args, "--json"],
             cwd=ROOT,
             capture_output=True,
             text=True,
             check=False,
-            env=env,
+            env=process_env,
         )
 
     def prepare_recognition(self, root: Path) -> tuple[Path, Path]:
@@ -827,8 +835,8 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertEqual(started.returncode, 0, started.stderr)
             payload = json.loads(started.stdout)
-            self.assertEqual(payload["status"], "waiting_for_agent")
-            self.assertEqual(payload["current_step"], "grading")
+            self.assertEqual(payload["status"], "completed")
+            self.assertIsNone(payload["current_step"])
 
             first = self.run_workflow(
                 "resume",
@@ -843,6 +851,7 @@ class WorkflowTests(unittest.TestCase):
             )
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertEqual(json.loads(first.stdout)["status"], "completed")
+            self.assertTrue(json.loads(first.stdout)["reused"])
 
             second = self.run_workflow(
                 "resume",
@@ -860,6 +869,54 @@ class WorkflowTests(unittest.TestCase):
             bank = json.loads((data_dir / "mistake-bank" / "math.json").read_text(encoding="utf-8"))
             self.assertEqual(bank[0]["correction"]["original_attempt_count"], 1)
             self.assertEqual(bank[0]["correction"]["original_correct_count"], 1)
+
+    def test_answer_grading_workflow_sends_only_nonmatching_answer_to_agent(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, bundle_path, grading_path = self.prepare_answer_submission(root)
+            bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+            bundle["items"][0]["student_answer"] = "1"
+            bundle_path.write_text(json.dumps(bundle), encoding="utf-8")
+            grading = json.loads(grading_path.read_text(encoding="utf-8"))
+            grading["items"][0]["is_correct"] = False
+            grading["items"][0]["grading_notes"] = "与标准答案不一致。"
+            grading_path.write_text(json.dumps(grading), encoding="utf-8")
+
+            started = self.run_workflow(
+                "start",
+                "--data-dir",
+                str(data_dir),
+                "--kind",
+                "answer_grading",
+                "--submission-file",
+                str(bundle_path),
+                "--now",
+                "2026-07-16T09:00:00+08:00",
+            )
+
+            self.assertEqual(started.returncode, 0, started.stderr)
+            payload = json.loads(started.stdout)
+            self.assertEqual(payload["status"], "waiting_for_agent")
+            prompt = Path(payload["next_action"]["instructions_ref"]).read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('"student_answer": "1"', prompt)
+            self.assertIn('"correct_answer": "2"', prompt)
+            completed = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                payload["workflow_id"],
+                "--agent-output",
+                str(grading_path),
+                "--now",
+                "2026-07-16T09:01:00+08:00",
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            result = json.loads(completed.stdout)
+            self.assertEqual(result["status"], "completed")
+            self.assertEqual(result["result_summary"]["incorrect_count"], 1)
 
     def test_status_and_list_return_uniform_workflow_envelopes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -970,6 +1027,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(recognition["agent_task_count"], 1)
             self.assertEqual(recognition["agent_task_types"], {"native_vision": 1})
             self.assertEqual(recognition["agent_wait_ms"], 600000)
+            self.assertEqual(
+                recognition["agent_output_bytes"],
+                RECOGNITION_FIXTURE.stat().st_size,
+            )
             self.assertGreater(recognition["prompt_bytes"], 0)
             self.assertEqual(recognition["image_count"], 1)
             self.assertEqual(recognition["image_bytes"], len(PNG_1X1))
@@ -985,6 +1046,10 @@ class WorkflowTests(unittest.TestCase):
             native_vision = recognition["steps"]["native_vision"]
             self.assertEqual(native_vision["agent_task_count"], 1)
             self.assertEqual(native_vision["agent_wait_ms"], 600000)
+            self.assertEqual(
+                native_vision["agent_output_bytes"],
+                RECOGNITION_FIXTURE.stat().st_size,
+            )
             self.assertEqual(native_vision["image_count"], 1)
             self.assertEqual(native_vision["image_bytes"], len(PNG_1X1))
             review = recognition["steps"]["review"]
@@ -1324,6 +1389,10 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotIn("11", json.dumps(next_question["next_action"], ensure_ascii=False))
             feedback = next_question["next_action"]["previous_feedback"]
             self.assertTrue(feedback["is_correct"])
+            self.assertEqual(
+                next_question["learning_access"],
+                {"status": "not_configured"},
+            )
             self.assertEqual(feedback["received_answer"], "7")
             self.assertEqual(feedback["mastery_changes"][0]["after"], 1.0)
             self.assertEqual(feedback["mastery_changes"][0]["points_awarded"], 1.0)
@@ -1395,6 +1464,10 @@ class WorkflowTests(unittest.TestCase):
             data_dir, manifest_path = self.prepare_recognition(root)
             returned_file = root / "IMG_2026620_152551.pdf"
             returned_file.write_bytes(b"returned correction paper")
+            bank = data_dir / "mistake-bank"
+            bank.mkdir()
+            raw = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+            (bank / "math.json").write_text(json.dumps([raw]), encoding="utf-8")
             (data_dir / "correction-papers").mkdir()
             (data_dir / "correction-papers" / "index.json").write_text(
                 json.dumps(
@@ -1403,7 +1476,7 @@ class WorkflowTests(unittest.TestCase):
                             "correction_paper_id": "correction-paper-0001",
                             "generated_at": "2026-07-15T08:00:00+08:00",
                             "status": "generated",
-                            "source_wrong_question_ids": [],
+                            "source_wrong_question_ids": ["math-0001"],
                             "practice_question_ids": [],
                             "output_pdf_ref": "correction-papers/files/correction-paper-0001.pdf",
                             "contains_answers": False,
@@ -1423,6 +1496,15 @@ class WorkflowTests(unittest.TestCase):
                     "--source-manifest",
                     str(manifest_path),
                 ).stdout
+            )
+            self.assertEqual(started["current_step"], "source_classification")
+            self.assertEqual(
+                started["next_action"]["required_output_schema"],
+                "source_route_result.v1",
+            )
+            self.assertEqual(
+                started["next_action"]["input_refs"],
+                [str(root / "page-001.png")],
             )
             classification = root / "classification.json"
             classification.write_text(
@@ -1455,11 +1537,124 @@ class WorkflowTests(unittest.TestCase):
                 payload["next_action"]["required_output_schema"],
                 "returned_scan_answers.v1",
             )
+            self.assertEqual(
+                payload["next_action"]["input_refs"],
+                [str(root / "page-001.png")],
+            )
+            self.assertNotIn(
+                str(returned_file),
+                payload["next_action"]["input_refs"],
+            )
             prompt = Path(payload["next_action"]["instructions_ref"]).read_text(
                 encoding="utf-8"
             )
             self.assertIn("printed page numbers", prompt)
             self.assertIn("unanswered_item_reviews", prompt)
+            self.assertIn("Do not crop or save per-question screenshots", prompt)
+            self.assertIn('"submission_item_id": "item-0001"', prompt)
+            self.assertNotIn("Review every unanswered item", prompt)
+            self.assertNotIn('"generated_at"', prompt)
+
+    def test_returned_scan_prompt_requires_observation_of_expected_text_marks(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            returned_file = root / "IMG_2026620_152551.pdf"
+            returned_file.write_bytes(b"returned correction paper")
+            record = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+            record.update(
+                {
+                    "wrong_question_id": "chinese-0003",
+                    "subject": "chinese",
+                    "question_number": "8",
+                    "context_text": "任城威王彰，字子文。少善射御，膂力过人。",
+                    "original_question": "解释下列加点字：少善射御",
+                    "formula_latex": [],
+                    "knowledge_tags": [
+                        {
+                            "tag": "文言实词",
+                            "subject": "chinese",
+                            "confidence": 0.9,
+                        }
+                    ],
+                    "text_marks": [
+                        {
+                            "field": "original_question",
+                            "text": "善",
+                            "occurrence": 1,
+                            "style": "dot",
+                        }
+                    ],
+                }
+            )
+            bank = data_dir / "mistake-bank"
+            bank.mkdir()
+            (bank / "chinese.json").write_text(
+                json.dumps([record]), encoding="utf-8"
+            )
+            paper_dir = data_dir / "correction-papers"
+            paper_dir.mkdir()
+            (paper_dir / "index.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "correction_paper_id": "correction-paper-0008",
+                            "generated_at": "2026-07-26T22:10:10+08:00",
+                            "status": "generated",
+                            "source_wrong_question_ids": ["chinese-0003"],
+                            "practice_question_ids": [],
+                            "output_pdf_ref": "correction-papers/files/correction-paper-0008.pdf",
+                            "contains_answers": False,
+                            "answer_attempts": [],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            started = json.loads(
+                self.run_workflow(
+                    "start",
+                    "--data-dir",
+                    str(data_dir),
+                    "--kind",
+                    "paper_recognition",
+                    "--source-manifest",
+                    str(manifest_path),
+                ).stdout
+            )
+            classification = root / "classification.json"
+            classification.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "source_route_result.v1",
+                        "document_kind": "peter_zhou_correction_paper",
+                        "correction_paper_id": "correction-paper-0008",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            routed = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                started["workflow_id"],
+                "--agent-output",
+                str(classification),
+            )
+
+            self.assertEqual(routed.returncode, 0, routed.stderr)
+            payload = json.loads(routed.stdout)
+            prompt = Path(payload["next_action"]["instructions_ref"]).read_text(
+                encoding="utf-8"
+            )
+            self.assertIn('"expected_text_marks"', prompt)
+            self.assertIn('"text": "善"', prompt)
+            self.assertIn('"visibility": "visible | missing | unclear"', prompt)
+            self.assertIn("missing_text_marks", prompt)
 
     def test_returned_correction_paper_completion_closes_the_source_queue(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1564,47 +1759,9 @@ class WorkflowTests(unittest.TestCase):
                 "2026-07-16T12:02:00+08:00",
             )
             self.assertEqual(grading_wait.returncode, 0, grading_wait.stderr)
-            grading_payload = json.loads(grading_wait.stdout)
-            submission_id = next(
-                item["ref"].rsplit("/", 1)[-1].removesuffix(".json")
-                for item in grading_payload["artifacts"]
-                if item["kind"] == "answer_submission"
-            )
-            grading = root / "grading.json"
-            grading.write_text(
-                json.dumps(
-                    {
-                        "schema_version": "answer_grading_result.v1",
-                        "submission_id": submission_id,
-                        "graded_at": "2026-07-16T12:03:00+08:00",
-                        "items": [
-                            {
-                                "submission_item_id": "item-0001",
-                                "is_correct": True,
-                                "grading_notes": "回答正确。",
-                                "confidence": 0.99,
-                                "needs_review": False,
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            completed = self.run_workflow(
-                "resume",
-                "--data-dir",
-                str(data_dir),
-                "--workflow-id",
-                started["workflow_id"],
-                "--agent-output",
-                str(grading),
-                "--now",
-                "2026-07-16T12:03:00+08:00",
-            )
-
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            completed_payload = json.loads(completed.stdout)
+            completed_payload = json.loads(grading_wait.stdout)
             self.assertEqual(completed_payload["status"], "completed")
+            self.assertIsNone(completed_payload["next_action"])
             change = completed_payload["result_summary"]["items"][0]["mastery_changes"][0]
             self.assertEqual(change["points_awarded"], 1.0)
             self.assertTrue(change["currently_mastered"])
@@ -1613,9 +1770,192 @@ class WorkflowTests(unittest.TestCase):
                 (data_dir / "source-documents.json").read_text(encoding="utf-8")
             )
             self.assertEqual(sources[0]["status"], "processed")
-            self.assertEqual(sources[0]["processed_at"], "2026-07-16T12:03:00+08:00")
+            self.assertEqual(sources[0]["processed_at"], "2026-07-16T12:02:00+08:00")
             papers = json.loads(correction_index.read_text(encoding="utf-8"))
             self.assertEqual(papers[0]["status"], "answered")
+
+    def test_school_paper_classification_continues_to_full_recognition(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            paper_dir = data_dir / "correction-papers"
+            paper_dir.mkdir()
+            (paper_dir / "index.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "correction_paper_id": "correction-paper-0001",
+                            "generated_at": "2026-07-15T08:00:00+08:00",
+                            "status": "generated",
+                            "source_wrong_question_ids": [],
+                            "practice_question_ids": [],
+                            "output_pdf_ref": "correction-papers/files/correction-paper-0001.pdf",
+                            "contains_answers": False,
+                            "answer_attempts": [],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            started = json.loads(
+                self.run_workflow(
+                    "start",
+                    "--data-dir",
+                    str(data_dir),
+                    "--kind",
+                    "paper_recognition",
+                    "--source-manifest",
+                    str(manifest_path),
+                ).stdout
+            )
+            route = root / "school-route.json"
+            route.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "source_route_result.v1",
+                        "document_kind": "school_paper",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            continued = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                started["workflow_id"],
+                "--agent-output",
+                str(route),
+            )
+
+            self.assertEqual(continued.returncode, 0, continued.stderr)
+            payload = json.loads(continued.stdout)
+            self.assertEqual(payload["current_step"], "native_vision")
+            self.assertEqual(
+                payload["next_action"]["required_output_schema"],
+                "recognition_result.v1",
+            )
+            self.assertIn(
+                str(manifest_path.resolve()),
+                payload["next_action"]["input_refs"],
+            )
+
+    def test_returned_scan_grading_does_not_reread_the_full_issued_pdf(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir, manifest_path = self.prepare_recognition(root)
+            returned_file = root / "IMG_2026620_152551.pdf"
+            returned_file.write_bytes(b"returned correction paper")
+            raw = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+            bank = data_dir / "mistake-bank"
+            bank.mkdir()
+            (bank / "math.json").write_text(json.dumps([raw]), encoding="utf-8")
+            paper_dir = data_dir / "correction-papers"
+            paper_dir.mkdir()
+            issued_pdf = paper_dir / "files" / "correction-paper-0001.pdf"
+            issued_pdf.parent.mkdir()
+            issued_pdf.write_bytes(b"%PDF-issued-paper")
+            (paper_dir / "index.json").write_text(
+                json.dumps(
+                    [
+                        {
+                            "correction_paper_id": "correction-paper-0001",
+                            "generated_at": "2026-07-15T08:00:00+08:00",
+                            "status": "generated",
+                            "source_wrong_question_ids": ["math-0001"],
+                            "practice_question_ids": [],
+                            "output_pdf_ref": "correction-papers/files/correction-paper-0001.pdf",
+                            "contains_answers": False,
+                            "answer_attempts": [],
+                        }
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            started = json.loads(
+                self.run_workflow(
+                    "start",
+                    "--data-dir",
+                    str(data_dir),
+                    "--kind",
+                    "paper_recognition",
+                    "--source-manifest",
+                    str(manifest_path),
+                ).stdout
+            )
+            classification = root / "classification.json"
+            classification.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "source_route_result.v1",
+                        "document_kind": "peter_zhou_correction_paper",
+                        "correction_paper_id": "correction-paper-0001",
+                        "confidence": 0.99,
+                        "needs_review": False,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                started["workflow_id"],
+                "--agent-output",
+                str(classification),
+            )
+            answers = root / "returned-answers.json"
+            answers.write_text(
+                json.dumps(
+                    {
+                        "schema_version": "returned_scan_answers.v1",
+                        "correction_paper_id": "correction-paper-0001",
+                        "items": [
+                            {
+                                "submission_item_id": "item-0001",
+                                "target_kind": "original_wrong_question",
+                                "subject": "math",
+                                "wrong_question_id": "math-0001",
+                                "student_answer": "需要语义判断的答案",
+                                "answered_at": "2026-07-16T12:02:00+08:00",
+                                "answer_format": "text",
+                                "extraction_confidence": 0.99,
+                                "needs_review": False,
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            grading_wait = self.run_workflow(
+                "resume",
+                "--data-dir",
+                str(data_dir),
+                "--workflow-id",
+                started["workflow_id"],
+                "--agent-output",
+                str(answers),
+                "--now",
+                "2026-07-16T12:02:00+08:00",
+            )
+
+            self.assertEqual(grading_wait.returncode, 0, grading_wait.stderr)
+            payload = json.loads(grading_wait.stdout)
+            self.assertEqual(payload["current_step"], "returned_scan_grading")
+            self.assertEqual(len(payload["next_action"]["input_refs"]), 1)
+            self.assertNotIn(
+                str(issued_pdf),
+                payload["next_action"]["input_refs"],
+            )
+            prompt = Path(payload["next_action"]["instructions_ref"]).read_text(
+                encoding="utf-8"
+            )
+            self.assertNotIn("attached issued correction-paper PDF", prompt)
 
     def test_agent_chat_review_can_stop_without_creating_unanswered_attempts(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1691,11 +2031,27 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(payload["current_step"], "generate_explanation")
             self.assertEqual(
                 payload["next_action"]["required_output_schema"],
-                "explanation_artifact_candidate.v1",
+                "explanation_draft.v2",
+            )
+            self.assertEqual(
+                payload["next_action"]["input_refs"],
+                [str(crop.resolve())],
             )
             prompt = Path(payload["next_action"]["instructions_ref"]).read_text(encoding="utf-8")
             self.assertIn("math-0001", prompt)
             self.assertIn("crop_image_path", prompt)
+            run = json.loads(
+                (
+                    data_dir
+                    / "workflows"
+                    / payload["workflow_id"]
+                    / "run.json"
+                ).read_text(encoding="utf-8")
+            )
+            task = run["performance_metrics"]["agent_tasks"][0]
+            self.assertEqual(task["task_type"], "native_vision")
+            self.assertEqual(task["image_count"], 1)
+            self.assertEqual(task["image_bytes"], len(PNG_1X1))
 
     def test_knowledge_workflow_waits_only_for_graph_teaching_draft(self):
         with tempfile.TemporaryDirectory() as temp_dir:
