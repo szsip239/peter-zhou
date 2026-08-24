@@ -57,6 +57,65 @@ class CorrectionPracticeTests(unittest.TestCase):
         self.assertNotIn("^", markup)
         self.assertNotIn(r"\sqrt", markup)
 
+    def test_text_marks_render_as_real_emphasis_in_pdf_and_html(self):
+        module = self.load_module()
+        record = {
+            "context_text": "少善射御，太祖尝抑之。",
+            "original_question": "解释下列加点字。",
+            "text_marks": [
+                {
+                    "field": "context_text",
+                    "text": "善",
+                    "occurrence": 1,
+                    "style": "dot",
+                },
+                {
+                    "field": "context_text",
+                    "text": "太祖尝抑之",
+                    "occurrence": 1,
+                    "style": "underline",
+                },
+            ],
+        }
+
+        pdf_markup = module.marked_pdf_text(record["context_text"], record, "context_text")
+        html_markup = module.marked_html_text(record["context_text"], record, "context_text")
+
+        self.assertIn('善<sub><font size="7">●</font></sub>', pdf_markup)
+        self.assertIn("<u>太祖尝抑之</u>", pdf_markup)
+        self.assertIn(
+            '<span class="text-mark text-mark-dot">善</span>',
+            html_markup,
+        )
+        self.assertIn(
+            '<span class="text-mark text-mark-underline">太祖尝抑之</span>',
+            html_markup,
+        )
+
+    def test_printability_reopens_approved_question_when_required_text_marks_are_missing(self):
+        module = self.load_module()
+        record = json.loads(RAW_FIXTURE.read_text(encoding="utf-8"))
+        record["subject"] = "chinese"
+        record["wrong_question_id"] = "chinese-0001"
+        record["original_question"] = "解释下列加点字：少善射御。"
+        record["context_text"] = "少善射御。"
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            data_dir = Path(temp_dir)
+            record["print_review"] = {
+                "status": "approved",
+                "reviewed_by": "agent_native_vision",
+                "reviewed_at": "2026-07-30T10:00:00+08:00",
+                "issue_types": [],
+                "review_notes": "旧审核误判为可打印。",
+                "payload_sha256": "0" * 64,
+            }
+
+            state = module.print_review_state(record, data_dir)
+
+        self.assertEqual(state["status"], "stale")
+        self.assertEqual(state["reason"], "required_text_marks_missing")
+
     def test_student_question_text_keeps_short_options_inline_and_splits_long_options(self):
         module = self.load_module()
 
@@ -125,6 +184,9 @@ class CorrectionPracticeTests(unittest.TestCase):
         self.assertNotIn("student_facing_assets", prompt)
         self.assertNotIn("paper_id", prompt)
         self.assertNotIn('"correction"', prompt)
+        self.assertIn('"wrong_question_id": "math-0003"', prompt)
+        self.assertNotIn('"wrong_question_id": "math-0004"', prompt)
+        self.assertNotIn('"wrong_question_id": "math-0020"', prompt)
 
     def rendered_pdf_has_visible_pixels(self, path: Path, root: Path) -> bool:
         if not shutil.which("pdftoppm"):
@@ -539,6 +601,90 @@ class CorrectionPracticeTests(unittest.TestCase):
             self.assertIn("transfer practice", result.stderr)
             self.assertFalse((data_dir / "practice-questions" / "math.json").exists())
             self.assertFalse((data_dir / "correction-papers" / "index.json").exists())
+
+    def test_generate_rejects_visual_dependent_practice_without_an_asset(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistakes(root)
+            candidate = json.loads(self.write_candidate(root).read_text(encoding="utf-8"))
+            candidate["practice_questions"][0]["question"] = (
+                "在△ABC中，∠ACB=90°，延长CB到点E，连接AE，过点A作AF⊥AE，"
+                "连接BF并交AC的延长线于点D，求AD。"
+            )
+            candidate_path = root / "visual-dependent-practice.json"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+            result = self.run_generate(data_dir, candidate_path)
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("visual-dependent practice requires an asset", result.stderr)
+            self.assertFalse((data_dir / "practice-questions" / "math.json").exists())
+            self.assertFalse((data_dir / "correction-papers" / "index.json").exists())
+
+    def test_generate_rejects_practice_without_archived_expected_answer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistakes(root)
+            candidate = json.loads(self.write_candidate(root).read_text(encoding="utf-8"))
+            candidate["practice_questions"][0]["expected_answer"] = ""
+            candidate_path = root / "practice-without-answer.json"
+            candidate_path.write_text(json.dumps(candidate), encoding="utf-8")
+
+            result = self.run_generate(data_dir, candidate_path)
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("expected_answer", result.stderr)
+            self.assertFalse((data_dir / "practice-questions" / "math.json").exists())
+            self.assertFalse((data_dir / "correction-papers" / "index.json").exists())
+
+    def test_generate_rejects_original_without_archived_correct_answer(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistakes(root)
+            bank_path = data_dir / "mistake-bank" / "math.json"
+            records = json.loads(bank_path.read_text(encoding="utf-8"))
+            records[0]["correct_answer"] = ""
+            bank_path.write_text(json.dumps(records), encoding="utf-8")
+
+            result = self.run_generate(data_dir, self.write_candidate(root))
+
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("canonical correct_answer", result.stderr)
+            self.assertIn("math-0001", result.stderr)
+            self.assertFalse((data_dir / "practice-questions" / "math.json").exists())
+            self.assertFalse((data_dir / "correction-papers" / "index.json").exists())
+
+    def test_long_reading_context_uses_remaining_page_space(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            data_dir = self.prepare_mistakes(root)
+            bank_path = data_dir / "mistake-bank" / "math.json"
+            records = json.loads(bank_path.read_text(encoding="utf-8"))
+            records[0]["context_text"] = ""
+            records[0]["original_question"] = "先完成这道短题：1+1=？"
+            records[1]["question_kind"] = "text"
+            records[1]["student_facing_assets"] = []
+            records[1]["context_text"] = (
+                "外婆的早饭\n"
+                "李娟\n"
+                "①一般来说，外婆吃过早饭都会睡一会儿觉的。\n"
+                + "\n".join(f"②这是需要连续阅读的正文第{index}段。" for index in range(30))
+            )
+            records[1]["original_question"] = "请结合全文分析炊烟描写的作用。"
+            bank_path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+            result = self.run_generate(data_dir, self.write_candidate(root))
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            paper = json.loads(
+                (data_dir / "correction-papers" / "index.json").read_text(encoding="utf-8")
+            )[0]
+            pages = [
+                page.extract_text() or ""
+                for page in PdfReader(str(data_dir / paper["output_pdf_ref"])).pages
+            ]
+            title_page = next(index for index, text in enumerate(pages) if "外婆的早饭" in text)
+            self.assertEqual(title_page, 0)
 
     def test_generate_refuses_question_when_reviewed_asset_changes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
