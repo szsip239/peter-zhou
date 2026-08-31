@@ -63,7 +63,9 @@ never read Peter learning data.
 
 `build-home-hub-page` is the deterministic adapter seam. It strips answer submission
 controls, localizes selected Peter assets, uses bundle-relative URLs, removes server-only
-MathJax dependencies, and emits a portable page directory without a legacy manifest. The
+MathJax dependencies, and emits a portable page directory without a legacy manifest. It
+copies only media types accepted by the Home Hub compiler; PDF and other unsupported
+document-download anchors keep their label but become inert instead of entering the Bundle. The
 generic Home Hub CLI remains responsible for canonical Bundle compilation and delivery.
 
 ## Home Hub Setup

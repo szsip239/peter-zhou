@@ -34,6 +34,29 @@ from validate_record import ValidationError
 
 ADB_TIMEOUT_SECONDS = 5
 HOME_HUB_TIMEOUT_SECONDS = 20
+HOME_HUB_PAGE_SUFFIXES = frozenset(
+    {
+        ".css",
+        ".gif",
+        ".htm",
+        ".html",
+        ".ico",
+        ".jpeg",
+        ".jpg",
+        ".js",
+        ".json",
+        ".mjs",
+        ".otf",
+        ".png",
+        ".svg",
+        ".ttf",
+        ".txt",
+        ".wasm",
+        ".webp",
+        ".woff",
+        ".woff2",
+    }
+)
 VIEW_ACTION = "android.intent.action.VIEW"
 PROBE_URL = "http://127.0.0.1/"
 NATIVE_CLIENT_PACKAGE = "com.peterzhou.tv"
@@ -405,6 +428,7 @@ class ProjectionContext:
         *,
         public_prefix: str,
         math_runtime_url: str | None = None,
+        supported_asset_suffixes: frozenset[str] | None = None,
     ) -> None:
         self.data_dir = data_dir.resolve()
         self.public_dir = public_dir.resolve()
@@ -412,6 +436,7 @@ class ProjectionContext:
             public_prefix.rstrip("/") + "/" if public_prefix else ""
         )
         self.math_runtime_url = math_runtime_url
+        self.supported_asset_suffixes = supported_asset_suffixes
         self.assets_dir = self.public_dir / "assets"
         self.mapping: dict[Path, str] = {}
 
@@ -442,6 +467,15 @@ class ProjectionContext:
             if attribute == "href":
                 return "#"
             raise ValidationError(f"tv display referenced asset not found: {value}")
+        if (
+            self.supported_asset_suffixes is not None
+            and target.suffix.lower() not in self.supported_asset_suffixes
+        ):
+            if tag == "a" and attribute == "href":
+                return "#"
+            raise ValidationError(
+                f"tv display referenced asset type is unsupported: {value}"
+            )
         projected_ref = self.copy_reference(target)
         suffix = f"#{parsed.fragment}" if parsed.fragment else ""
         return f"{projected_ref}{suffix}"
@@ -868,6 +902,7 @@ def build_home_hub_page(
             staging,
             public_prefix="",
             math_runtime_url=None,
+            supported_asset_suffixes=HOME_HUB_PAGE_SUFFIXES,
         )
         atomic_write_text(
             staging / "index.html",

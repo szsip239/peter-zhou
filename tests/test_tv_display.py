@@ -777,6 +777,14 @@ class TvDisplayTests(unittest.TestCase):
                 '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 L10 10"/></svg>',
                 encoding="utf-8",
             )
+            pdf_path = (
+                data_dir
+                / "correction-papers"
+                / "files"
+                / "correction-paper-0001.pdf"
+            )
+            pdf_path.parent.mkdir(parents=True)
+            pdf_path.write_bytes(b"%PDF-1.4\n")
             page_path = (
                 data_dir
                 / "explanation-pages"
@@ -790,6 +798,7 @@ class TvDisplayTests(unittest.TestCase):
                 <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"></script>
                 </head><body><h1>幂等于 1</h1>
                 <img src="../../../explanation-assets/math-0001/diagram.svg">
+                <a href="../../../correction-papers/files/correction-paper-0001.pdf">订正卷 PDF</a>
                 </body></html>""",
                 encoding="utf-8",
             )
@@ -815,8 +824,11 @@ class TvDisplayTests(unittest.TestCase):
             self.assertNotIn("/runtime/", markup)
             self.assertNotIn("http://", markup)
             self.assertNotIn("https://", markup)
+            self.assertNotIn(".pdf", markup)
+            self.assertIn(">订正卷 PDF</a>", markup)
             self.assertFalse((page_dir / "manifest.json").exists())
             self.assertEqual(len(list((page_dir / "assets").glob("*.svg"))), 1)
+            self.assertEqual(len(list((page_dir / "assets").glob("*.pdf"))), 0)
 
             second = self.run_cli(
                 config_path,
