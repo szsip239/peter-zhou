@@ -366,7 +366,9 @@ python3 skills/peter-zhou/scripts/tv_display.py show-home-hub \
 
 Adapter 会生成无旧 manifest、资源相对引用、零服务器依赖的 portable 页面，再交给通用
 `home-hub present` 编译和投送；只有收到 rendered Receipt 才报告成功。`status` 与 `stop`
-复用本地归档的 Home Hub Session 路由元数据，不读取或改写错题与掌握度。
+复用本地归档的 Home Hub Session 路由元数据，不读取或改写错题与掌握度。Home Hub 页面
+只复制其编译器支持的 HTML/CSS/图片/字体等资源；PDF 等下载文档在电视投影中保留标题但
+变成无跳转链接，原始 Dashboard 和本机可下载文件保持不变。
 
 原生 Android TV APK 已完成安装、遥控器和三类页面实机验收，实现记录见
 [#28](https://github.com/szsip239/peter-zhou/issues/28)：APK 内置原生电视导航和
